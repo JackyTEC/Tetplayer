@@ -17,7 +17,7 @@ mod theme;
 mod ui;
 mod ytdlp;
 
-pub const APP_URL: &str = "https://github.com/JackyTEC/Slopplayer";
+pub const APP_URL: &str = "https://github.com/JackyTEC/Tetplayer";
 
 /// Window icon, drawn in code so there is no image file to ship.
 fn icon() -> eframe::egui::IconData {
@@ -52,7 +52,7 @@ fn icon() -> eframe::egui::IconData {
     }
 }
 
-/// `slopplayer --inspect FILE...` prints what the app reads from each file,
+/// `tetplayer --inspect FILE...` prints what the app reads from each file,
 /// plus the audio check, without opening a window. Handy when working on
 /// metadata or analysis code.
 fn inspect(files: &[String]) {
@@ -109,7 +109,7 @@ fn inspect(files: &[String]) {
 
 fn main() -> eframe::Result<()> {
     env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("slopplayer=info,warn"),
+        env_logger::Env::default().default_filter_or("tetplayer=info,warn"),
     )
     .init();
 
@@ -123,8 +123,8 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Slopplayer")
-            .with_app_id("slopplayer")
+            .with_title("Tetplayer")
+            .with_app_id("tetplayer")
             .with_inner_size([1200.0, 780.0])
             .with_min_inner_size([860.0, 560.0])
             .with_drag_and_drop(true)
@@ -137,7 +137,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "Slopplayer",
+        "Tetplayer",
         options,
         Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
     )

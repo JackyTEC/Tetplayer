@@ -1,4 +1,4 @@
-# Slopplayer interface text: English.
+# Tetplayer interface text: English.
 #
 # How this file works:
 # - Each [section] groups related text. A key is looked up as "section.key".
@@ -78,7 +78,7 @@ filter_images = "Images"
 
 [empty]
 library_title = "No music yet"
-library_body = "Import some files to start your library. Nothing is moved or copied; Slopplayer reads the files where they are."
+library_body = "Import some files to start your library. Nothing is moved or copied; Tetplayer reads the files where they are."
 liked = "Songs you like show up here. Click the heart next to any song."
 most_played = "Play some music and your most played songs will show up here."
 
@@ -190,9 +190,9 @@ title = "Edit details"
 title_many = { one = "Edit 1 song", other = "Edit {count} songs" }
 mixed = "Several values"
 write_file = "Also save to the file's tags"
-write_file_hint = "On: the music file itself is updated, so the details stay with it when you copy or share it. Off: changes are kept in Slopplayer only."
-write_failed = { one = "Could not save details into 1 file. They are kept in Slopplayer.", other = "Could not save details into {count} files. They are kept in Slopplayer." }
-cannot_hold = { one = "1 file is a type that cannot hold details (such as WebM). They are kept in Slopplayer.", other = "{count} files are a type that cannot hold details (such as WebM). They are kept in Slopplayer." }
+write_file_hint = "On: the music file itself is updated, so the details stay with it when you copy or share it. Off: changes are kept in Tetplayer only."
+write_failed = { one = "Could not save details into 1 file. They are kept in Tetplayer.", other = "Could not save details into {count} files. They are kept in Tetplayer." }
+cannot_hold = { one = "1 file is a type that cannot hold details (such as WebM). They are kept in Tetplayer.", other = "{count} files are a type that cannot hold details (such as WebM). They are kept in Tetplayer." }
 
 [field]
 title = "Title"
@@ -379,12 +379,12 @@ cancel = "Cancel"
 hide = "Hide"
 hide_hint = "The download carries on if you hide this window."
 done = "Downloaded and added to your library."
-tag_warning = "The details could not be written into the file ({error}). They are kept in Slopplayer."
+tag_warning = "The details could not be written into the file ({error}). They are kept in Tetplayer."
 another = "Download another"
 saved = "Downloaded {name}"
 cancelled = "Download cancelled"
 need_ytdlp = "Downloading needs yt-dlp"
-need_ytdlp_body = "yt-dlp is a free program that downloads from YouTube and many other sites. Slopplayer can download the official version from github.com/yt-dlp and keep it in its data folder, or you can point to a copy you already have."
+need_ytdlp_body = "yt-dlp is a free program that downloads from YouTube and many other sites. Tetplayer can download the official version from github.com/yt-dlp and keep it in its data folder, or you can point to a copy you already have."
 install_ytdlp = "Download yt-dlp"
 installing = "Downloading yt-dlp…"
 choose_ytdlp = "Choose yt-dlp file…"
@@ -427,26 +427,26 @@ remove_missing = "Remove missing files"
 open_data = "Open data folder"
 files_untouched = "Your music files are never moved, renamed or changed unless you choose to save edits to them. The library, settings and cover cache live here:"
 save_to_files = "Save changes into the music files"
-save_to_files_hint = "Edits, covers, albums and details found online are written into the files, so they stay with a file when you copy or share it. Play counts, likes and playlists are personal and stay in Slopplayer."
+save_to_files_hint = "Edits, covers, albums and details found online are written into the files, so they stay with a file when you copy or share it. Play counts, likes and playlists are personal and stay in Tetplayer."
 downloads = "Downloads"
 ytdlp_missing = "Not found"
 ytdlp_update = "Update yt-dlp"
 ytdlp_updating = "Updating yt-dlp…"
 ytdlp_ready = "yt-dlp {version} is ready"
 ytdlp_failed = "yt-dlp could not be set up: {error}"
-ffmpeg_missing = "Not found. Without it, downloads are saved as M4A. Install it from ffmpeg.org (on Windows: winget install Gyan.FFmpeg) and restart Slopplayer."
+ffmpeg_missing = "Not found. Without it, downloads are saved as M4A. Install it from ffmpeg.org (on Windows: winget install Gyan.FFmpeg) and restart Tetplayer."
 proxy = "Proxy"
 proxy_placeholder = "None (for example http://127.0.0.1:7890)"
 proxy_hint = "Used for downloads and online lookups. Leave empty to connect directly, or to use the system's HTTPS_PROXY setting. http:// and socks5:// both work."
 downloads_hint = "Only download things you have the right to keep."
 media_keys = "Media keys"
-media_on = "Connected. Media keys, headset buttons and the system media panel control Slopplayer."
+media_on = "Connected. Media keys, headset buttons and the system media panel control Tetplayer."
 media_off = "Not available on this system."
 plugins = "Plugins"
 no_plugins = "No plugins installed. Put plugin folders in the plugins folder next to the app."
 plugins_hint = "Turning a plugin on or off takes effect after a restart."
 plugin_log = "Show plugin log"
 plugin_log_empty = "Nothing logged yet."
-restart_plugins = "Restart Slopplayer to apply plugin changes."
+restart_plugins = "Restart Tetplayer to apply plugin changes."
 about = "About"
 about_body = "Free and open source under the MIT licence."

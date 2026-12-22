@@ -61,8 +61,8 @@ impl Media {
             return Self { controls: None, rx };
         }
         let config = PlatformConfig {
-            display_name: "Slopplayer",
-            dbus_name: "slopplayer",
+            display_name: "Tetplayer",
+            dbus_name: "tetplayer",
             hwnd,
         };
         let controls = match MediaControls::new(config) {

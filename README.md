@@ -1,4 +1,4 @@
-# Slopplayer
+# Tetplayer
 
 A free music player for the music files you already have. It works like the
 library part of Apple Music: import files or folders, browse by album, artist
@@ -25,7 +25,7 @@ fonts are memory-mapped instead of loaded.
 - Edit any detail. Edits, covers, albums and details found online are
   written into the music files themselves, so a file you copy or share keeps
   them (this can be turned off in Settings). Play counts, likes and
-  playlists are personal and stay in Slopplayer.
+  playlists are personal and stay in Tetplayer.
 - Resizable sidebar; drag its right edge.
 
 **Playback**
@@ -75,7 +75,7 @@ clipping, and heavily compressed masters.
 
 ### Filling in missing details
 
-When a file has no tags, or only some, Slopplayer works out what it can:
+When a file has no tags, or only some, Tetplayer works out what it can:
 
 1. **The file's tags** (ID3, Vorbis comments, MP4, APE, RIFF).
 2. **yt-dlp sidecar files.** If `Song [id].info.json` sits next to the audio,
@@ -97,7 +97,7 @@ respect `HTTPS_PROXY` if you use a proxy.
 ### Downloading from a link
 
 Paste a YouTube link anywhere in the app (Ctrl+V), or choose *Import* →
-*Download from a link*. Slopplayer asks [yt-dlp](https://github.com/yt-dlp/yt-dlp)
+*Download from a link*. Tetplayer asks [yt-dlp](https://github.com/yt-dlp/yt-dlp)
 for the video's details and shows what it found: title, artist, album, year,
 track number, genre, description, channel and link, each with a note on where
 it came from. Tick what you want, change anything, pick how the thumbnail
@@ -108,7 +108,7 @@ front cover, and the video link and channel (as `PURL` and `UPLOADER`, the
 names yt-dlp uses). Copy the file to another computer or player and the
 details go with it.
 
-- yt-dlp is not bundled. If it is missing, Slopplayer offers to download the
+- yt-dlp is not bundled. If it is missing, Tetplayer offers to download the
   official build from GitHub into its data folder, and can update it later
   (Settings → Downloads). You can also point it at your own copy.
 - With [ffmpeg](https://ffmpeg.org) installed, downloads can be Opus (the
@@ -161,12 +161,12 @@ sudo pacman -S base-devel alsa-lib
 cargo build --release
 ```
 
-The program is `target/release/slopplayer` (`slopplayer.exe` on Windows).
+The program is `target/release/tetplayer` (`tetplayer.exe` on Windows).
 Run it from the repository, or copy it together with the `locales`,
 `themes` and `plugins` folders. Files or folders given on the command line
 are imported, so it works with *Open with*.
 
-A desktop entry for Linux is in `packaging/slopplayer.desktop`.
+A desktop entry for Linux is in `packaging/tetplayer.desktop`.
 
 ## Folders you can edit
 
@@ -176,15 +176,15 @@ A desktop entry for Linux is in `packaging/slopplayer.desktop`.
 | `themes/` | Colour and size themes. Copy `dark.toml` to make your own. |
 | `plugins/` | Lua plugins. See [docs/PLUGINS.md](docs/PLUGINS.md). |
 
-Slopplayer looks for these folders next to the program first, then in the
+Tetplayer looks for these folders next to the program first, then in the
 current directory, then in the data folder.
 
 Your library, settings and cover cache are stored in:
 
-- Windows: `%APPDATA%\Slopplayer`
-- Linux: `~/.local/share/slopplayer`
+- Windows: `%APPDATA%\Tetplayer`
+- Linux: `~/.local/share/tetplayer`
 
-Set `SLOPPLAYER_DATA` to use a different folder (for a portable install, or
+Set `TETPLAYER_DATA` to use a different folder (for a portable install, or
 to test with a separate library).
 
 ## Keyboard shortcuts
@@ -215,7 +215,7 @@ A minimal plugin:
 local M = {}
 
 function M.on_track_started(track)
-  slop.log("Now playing " .. track.title .. " by " .. track.artist)
+  tet.log("Now playing " .. track.title .. " by " .. track.artist)
 end
 
 return M
@@ -229,14 +229,14 @@ The full API is in [docs/PLUGINS.md](docs/PLUGINS.md).
 together and where to start for common changes: a new view, a new metadata
 source, a new codec. [CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules.
 
-`slopplayer --inspect FILE...` prints everything the app reads from a file
+`tetplayer --inspect FILE...` prints everything the app reads from a file
 and runs the audio check, without opening a window.
 
 ## Licence
 
-Slopplayer is MIT licensed. See [LICENSE](LICENSE).
+Tetplayer is MIT licensed. See [LICENSE](LICENSE).
 
 It is built on open-source libraries with permissive licences (MIT, Apache-2.0,
 BSD, ISC, Zlib, Unicode) plus [Symphonia](https://github.com/pdeljanov/Symphonia)
 under MPL-2.0. See [THIRD-PARTY.md](THIRD-PARTY.md). yt-dlp and ffmpeg are
-separate programs that Slopplayer runs; they are not part of it.
+separate programs that Tetplayer runs; they are not part of it.

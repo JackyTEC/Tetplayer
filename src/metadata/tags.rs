@@ -211,15 +211,15 @@ mod tests {
     use super::*;
 
     /// Round-trips every field through each format. Needs sample files:
-    /// set SLOP_TAG_SAMPLES to a folder with one.mp3, one.m4a, one.opus, one.flac.
+    /// set TET_TAG_SAMPLES to a folder with one.mp3, one.m4a, one.opus, one.flac.
     #[test]
     fn round_trip() {
-        let Ok(dir) = std::env::var("SLOP_TAG_SAMPLES") else {
+        let Ok(dir) = std::env::var("TET_TAG_SAMPLES") else {
             return;
         };
         for name in ["one.mp3", "one.m4a", "one.opus", "one.flac"] {
             let src = Path::new(&dir).join(name);
-            let tmp = std::env::temp_dir().join(format!("slop-rt-{name}"));
+            let tmp = std::env::temp_dir().join(format!("tet-rt-{name}"));
             std::fs::copy(&src, &tmp).unwrap();
             let t = Track {
                 path: tmp.clone(),

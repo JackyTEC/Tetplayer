@@ -1,7 +1,7 @@
 id = "listening-log"
 name = "Listening log"
 version = "1.0.0"
-author = "Slopplayer"
+author = "Tetplayer"
 description = "Writes every song you finish to a CSV file you can open in a spreadsheet."
 api = 1
 entry = "plugin.lua"

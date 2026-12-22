@@ -1,4 +1,4 @@
-# How Slopplayer is put together
+# How Tetplayer is put together
 
 A single Rust binary. The interface is [egui](https://github.com/emilk/egui)
 drawn with OpenGL; there is no web view.
@@ -16,7 +16,7 @@ src/
   analysis.rs       the "Check audio" measurements
   ytdlp.rs          finding/installing yt-dlp, video details, downloads
   media.rs          Windows SMTC / Linux MPRIS through souvlaki
-  plugins.rs        Lua host and the slop.* API
+  plugins.rs        Lua host and the tet.* API
   library/
     mod.rs          Library: tracks in memory, albums and artists derived
     track.rs        Track struct, editable field names, origin ids
@@ -148,4 +148,4 @@ when it applies in `quality::flags`, and describe it under `[quality.flag]`.
 
 `cargo test` runs the unit tests. `cargo run --release -- --inspect FILE...`
 shows what the metadata and analysis code make of real files.
-`SLOPPLAYER_DATA=/tmp/slop cargo run` uses a throwaway library.
+`TETPLAYER_DATA=/tmp/tet cargo run` uses a throwaway library.

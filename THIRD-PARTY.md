@@ -1,6 +1,6 @@
 # Third-party software
 
-Slopplayer's own code is MIT licensed (see `LICENSE`). Release builds also
+Tetplayer's own code is MIT licensed (see `LICENSE`). Release builds also
 contain code from these projects, each under its own licence:
 
 | Project | Used for | Licence |
@@ -25,12 +25,12 @@ None are GPL.
 
 **Symphonia (MPL-2.0)** is used unmodified. Its source is available at the
 link above. If you change Symphonia's own files, those changes must be
-released under MPL-2.0; the rest of Slopplayer is unaffected.
+released under MPL-2.0; the rest of Tetplayer is unaffected.
 
 **Not included:** [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) and
-[ffmpeg](https://ffmpeg.org) (LGPL/GPL) are separate programs. Slopplayer runs
+[ffmpeg](https://ffmpeg.org) (LGPL/GPL) are separate programs. Tetplayer runs
 them if they are installed, or downloads yt-dlp when you ask it to. They are
-never built into Slopplayer.
+never built into Tetplayer.
 
 ## Full licence texts for a release
 

@@ -3,7 +3,7 @@
 //! Each plugin is a folder in `plugins/` with a `plugin.toml` manifest and a
 //! Lua entry file that returns a table of hook functions. All plugins share
 //! one Lua 5.4 state and run on the UI thread, so hooks should return
-//! quickly; use `slop.http` (asynchronous) for network calls.
+//! quickly; use `tet.http` (asynchronous) for network calls.
 //!
 //! The full API is documented in `docs/PLUGINS.md`. When you change the API,
 //! bump [`API_VERSION`] and update that file.
@@ -387,7 +387,7 @@ impl Host {
             })?,
         )?;
 
-        lua.globals().set("slop", api)?;
+        lua.globals().set("tet", api)?;
         Ok(())
     }
 

@@ -427,7 +427,7 @@ pub fn codec_display(short: &str) -> (String, bool) {
 mod tests {
     #[test]
     fn resampled_length() {
-        let Ok(path) = std::env::var("SLOP_TEST_AUDIO") else {
+        let Ok(path) = std::env::var("TET_TEST_AUDIO") else {
             return;
         };
         let src = super::TrackSource::open(std::path::Path::new(&path), 0.0).unwrap();

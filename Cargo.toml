@@ -1,5 +1,5 @@
 [package]
-name = "slopplayer"
+name = "tetplayer"
 version = "0.1.0"
 edition = "2021"
 description = "A small, native music player for your own music files."

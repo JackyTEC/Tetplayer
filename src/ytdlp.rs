@@ -1,12 +1,12 @@
 //! Downloading songs with yt-dlp.
 //!
-//! yt-dlp is a separate program. Slopplayer finds it (Settings path, its own
+//! yt-dlp is a separate program. Tetplayer finds it (Settings path, its own
 //! tools folder, then PATH) or installs the official standalone build from
 //! GitHub into the tools folder when the user asks. ffmpeg is optional: with
 //! it, downloads can be Opus or MP3; without it, the native M4A stream is
 //! saved as-is.
 //!
-//! Tags and cover art are written by Slopplayer itself (see
+//! Tags and cover art are written by Tetplayer itself (see
 //! `metadata/tags.rs`), so they end up in the file even without ffmpeg.
 
 use std::io::{BufRead, BufReader, Read};
@@ -366,9 +366,9 @@ pub fn download(
     c.args(["--newline", "--quiet", "--progress", "--no-mtime"]);
     c.args([
         "--progress-template",
-        "download:SLOPPCT %(progress._percent_str)s",
+        "download:TETPCT %(progress._percent_str)s",
     ]);
-    c.args(["--print", "after_move:SLOPFILE %(filepath)s"]);
+    c.args(["--print", "after_move:TETFILE %(filepath)s"]);
     c.arg("-o").arg(&template);
     let ffmpeg = tools.ffmpeg.as_ref();
     if let Some(f) = ffmpeg {
@@ -414,9 +414,9 @@ pub fn download(
 
     let mut file: Option<PathBuf> = None;
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-        if let Some(p) = line.strip_prefix("SLOPFILE ") {
+        if let Some(p) = line.strip_prefix("TETFILE ") {
             file = Some(PathBuf::from(p.trim()));
-        } else if let Some(p) = line.strip_prefix("SLOPPCT ") {
+        } else if let Some(p) = line.strip_prefix("TETPCT ") {
             let pct: f32 = p.trim().trim_end_matches('%').trim().parse().unwrap_or(0.0);
             progress(if pct >= 100.0 {
                 Progress::Converting

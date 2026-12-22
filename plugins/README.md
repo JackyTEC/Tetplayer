@@ -1,7 +1,7 @@
 # Plugins
 
 Each folder here is one plugin: a `plugin.toml` describing it and a Lua file
-with its code. They load when Slopplayer starts and can be switched off in
+with its code. They load when Tetplayer starts and can be switched off in
 Settings.
 
 - `listening-log/`: writes the songs you finish to a CSV file.

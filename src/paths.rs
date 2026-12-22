@@ -11,20 +11,46 @@ use std::sync::OnceLock;
 
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// `%APPDATA%\Slopplayer` on Windows, `~/.local/share/slopplayer` on Linux.
-/// Set `SLOPPLAYER_DATA` to override (handy for testing or portable installs).
+/// `%APPDATA%\Tetplayer` on Windows, `~/.local/share/tetplayer` on Linux.
+/// Set `TETPLAYER_DATA` to override (handy for testing or portable installs).
 pub fn data_dir() -> &'static Path {
     DATA_DIR.get_or_init(|| {
-        let dir = if let Ok(custom) = std::env::var("SLOPPLAYER_DATA") {
+        let dir = if let Ok(custom) = std::env::var("TETPLAYER_DATA") {
             PathBuf::from(custom)
-        } else if let Some(p) = directories::ProjectDirs::from("", "", "Slopplayer") {
-            p.data_dir().to_path_buf()
+        } else if let Some(p) = directories::ProjectDirs::from("", "", "Tetplayer") {
+            let dir = p.data_dir().to_path_buf();
+            migrate_old_name(&dir);
+            dir
         } else {
-            PathBuf::from(".slopplayer")
+            PathBuf::from(".tetplayer")
         };
         let _ = std::fs::create_dir_all(&dir);
         dir
     })
+}
+
+/// The app used to be called Slopplayer. If its data folder exists and the
+/// new one does not, move it over so the library, settings and covers carry
+/// on.
+fn migrate_old_name(new: &Path) {
+    if new.exists() {
+        return;
+    }
+    let Some(old) =
+        directories::ProjectDirs::from("", "", "Slopplayer").map(|p| p.data_dir().to_path_buf())
+    else {
+        return;
+    };
+    if !old.is_dir() {
+        return;
+    }
+    if let Some(parent) = new.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::rename(&old, new) {
+        Ok(()) => log::info!("Moved data from {} to {}", old.display(), new.display()),
+        Err(e) => log::warn!("Could not move old data folder {}: {e}", old.display()),
+    }
 }
 
 pub fn covers_dir() -> PathBuf {
@@ -49,7 +75,7 @@ pub fn resource_roots() -> Vec<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             roots.push(dir.to_path_buf());
-            // target/debug/slopplayer -> repo root during development.
+            // target/debug/tetplayer -> repo root during development.
             if let Some(repo) = dir.parent().and_then(|p| p.parent()) {
                 if repo.join("Cargo.toml").exists() {
                     roots.push(repo.to_path_buf());
@@ -63,8 +89,8 @@ pub fn resource_roots() -> Vec<PathBuf> {
     roots.push(data_dir().to_path_buf());
     #[cfg(target_os = "linux")]
     {
-        roots.push(PathBuf::from("/usr/share/slopplayer"));
-        roots.push(PathBuf::from("/usr/local/share/slopplayer"));
+        roots.push(PathBuf::from("/usr/share/tetplayer"));
+        roots.push(PathBuf::from("/usr/local/share/tetplayer"));
     }
     roots.dedup();
     roots

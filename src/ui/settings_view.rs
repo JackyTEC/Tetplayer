@@ -292,7 +292,7 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
             }
 
             heading(ui, &t("settings.about"));
-            ui.label(format!("Slopplayer {}", env!("CARGO_PKG_VERSION")));
+            ui.label(format!("Tetplayer {}", env!("CARGO_PKG_VERSION")));
             if ui.link(crate::APP_URL).clicked() {
                 out.push(Cmd::OpenUrl(crate::APP_URL.to_string()));
             }

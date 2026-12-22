@@ -1,6 +1,6 @@
 # Interface text
 
-Every word Slopplayer shows on screen comes from a file in this folder.
+Every word Tetplayer shows on screen comes from a file in this folder.
 Nothing is hard-coded in the program, so you can reword anything without
 touching Rust.
 

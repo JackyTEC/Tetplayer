@@ -9,7 +9,7 @@ local M = {}
 local API = "https://api.listenbrainz.org/1/submit-listens"
 
 local function read_token()
-  local f = io.open(slop.data_dir() .. "/token.txt", "r")
+  local f = io.open(tet.data_dir() .. "/token.txt", "r")
   if not f then return nil end
   local token = f:read("*l")
   f:close()
@@ -33,8 +33,8 @@ local function payload(kind, track, listened_at)
   if track.album and track.album ~= "" then
     table.insert(parts, '"release_name":' .. json_string(track.album))
   end
-  local info = '"additional_info":{"media_player":"Slopplayer","submission_client":"Slopplayer","submission_client_version":'
-    .. json_string(slop.version)
+  local info = '"additional_info":{"media_player":"Tetplayer","submission_client":"Tetplayer","submission_client_version":'
+    .. json_string(tet.version)
   if track.duration then
     info = info .. ',"duration_ms":' .. string.format("%d", track.duration * 1000)
   end
@@ -57,16 +57,16 @@ end
 local function submit(kind, track, listened_at)
   local token = read_token()
   if not token or track.artist == "" then return end
-  slop.http({
+  tet.http({
     url = API,
     method = "POST",
     body = payload(kind, track, listened_at),
     headers = { ["Authorization"] = "Token " .. token, ["Content-Type"] = "application/json" },
   }, function(status, body, err)
     if err then
-      slop.log("request failed: " .. err)
+      tet.log("request failed: " .. err)
     elseif status ~= 200 then
-      slop.log("ListenBrainz answered " .. status .. ": " .. tostring(body))
+      tet.log("ListenBrainz answered " .. status .. ": " .. tostring(body))
     end
   end)
 end
@@ -74,11 +74,11 @@ end
 local started_at = nil
 
 function M.on_load()
-  slop.register_command("ListenBrainz: where is my token file?", function()
-    slop.notify("Put your token in " .. slop.data_dir() .. "/token.txt")
+  tet.register_command("ListenBrainz: where is my token file?", function()
+    tet.notify("Put your token in " .. tet.data_dir() .. "/token.txt")
   end)
   if not read_token() then
-    slop.log("no token.txt yet, so nothing will be sent")
+    tet.log("no token.txt yet, so nothing will be sent")
   end
 end
 

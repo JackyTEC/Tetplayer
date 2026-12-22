@@ -393,7 +393,7 @@ impl App {
                 self.engine.stop();
                 self.core.status.state = State::Stopped;
                 self.ctx
-                    .send_viewport_cmd(egui::ViewportCommand::Title("Slopplayer".into()));
+                    .send_viewport_cmd(egui::ViewportCommand::Title("Tetplayer".into()));
             }
         }
     }

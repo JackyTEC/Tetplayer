@@ -89,7 +89,7 @@ impl Http {
             .timeout_connect(Duration::from_secs(8))
             .timeout(Duration::from_secs(20))
             .user_agent(&format!(
-                "Slopplayer/{} ( {} )",
+                "Tetplayer/{} ( {} )",
                 env!("CARGO_PKG_VERSION"),
                 crate::APP_URL
             ))

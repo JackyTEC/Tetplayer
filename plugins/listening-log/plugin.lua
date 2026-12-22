@@ -4,7 +4,7 @@
 local M = {}
 
 local function log_path()
-  return slop.data_dir() .. "/listening-log.csv"
+  return tet.data_dir() .. "/listening-log.csv"
 end
 
 -- Quote a value for CSV.
@@ -25,8 +25,8 @@ function M.on_load()
     end
   end
 
-  slop.register_command("Open listening log", function()
-    slop.notify("The log is at " .. log_path())
+  tet.register_command("Open listening log", function()
+    tet.notify("The log is at " .. log_path())
   end)
 end
 
@@ -38,7 +38,7 @@ function M.on_track_finished(track, seconds, counted)
   end
   local f = io.open(log_path(), "a")
   if not f then
-    slop.log("could not open " .. log_path())
+    tet.log("could not open " .. log_path())
     return
   end
   f:write(table.concat({

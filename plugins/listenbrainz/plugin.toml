@@ -1,7 +1,7 @@
 id = "listenbrainz"
 name = "ListenBrainz"
 version = "1.0.0"
-author = "Slopplayer"
+author = "Tetplayer"
 description = "Sends what you listen to to your ListenBrainz profile. Needs a user token; see the plugin's README."
 api = 1
 entry = "plugin.lua"

@@ -47,10 +47,10 @@ pub struct Settings {
     /// Write edits, covers and found details into the music files, so they
     /// travel with the file. Play counts, likes and playlists stay here.
     pub save_to_files: bool,
-    /// Where downloads go. None means Music/Slopplayer.
+    /// Where downloads go. None means Music/Tetplayer.
     pub download_folder: Option<PathBuf>,
     pub download_format: crate::ytdlp::Format,
-    /// Full path to yt-dlp, if it is somewhere Slopplayer cannot find.
+    /// Full path to yt-dlp, if it is somewhere Tetplayer cannot find.
     pub ytdlp_path: String,
     /// Proxy for downloads and lookups, e.g. "http://127.0.0.1:7890".
     pub proxy: String,
@@ -91,7 +91,7 @@ impl Settings {
             directories::UserDirs::new()
                 .and_then(|u| u.audio_dir().map(|p| p.to_path_buf()))
                 .unwrap_or_else(|| crate::paths::data_dir().join("downloads"))
-                .join("Slopplayer")
+                .join("Tetplayer")
         })
     }
 
