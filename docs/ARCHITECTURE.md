@@ -14,6 +14,7 @@ src/
   fonts.rs          system UI font, CJK font on demand (memory-mapped)
   covers.rs         cover cache on disk + texture cache in memory
   analysis.rs       the "Check audio" measurements
+  ytdlp.rs          finding/installing yt-dlp, video details, downloads
   media.rs          Windows SMTC / Linux MPRIS through souvlaki
   plugins.rs        Lua host and the slop.* API
   library/
@@ -26,6 +27,7 @@ src/
     source.rs       URL and file-name parsing (YouTube ids, "Artist - Title")
     quality.rs      quality tiers and audio-check warnings
     online.rs       Provider trait, YouTube / MusicBrainz / Cover Art Archive
+    tags.rs         writing details, cover and source link into files
   player/
     mod.rs          audio thread: output device and current sink
     source.rs       file -> f32 samples (symphonia, plus Opus)
@@ -40,6 +42,7 @@ src/
     queue_view.rs   queue
     settings_view.rs
     dialogs.rs      edit details, names, confirmations
+    download.rs     the "Download from a link" dialog
     icons.rs        vector icons
 ```
 
@@ -73,6 +76,19 @@ listed in one place (`ui::Cmd`).
 
 Worker threads talk to the main thread over channels and call
 `request_repaint` when they have something.
+
+## Where song details live
+
+The music file is the main record. Edits, covers, album changes, online
+lookup results and downloads are written into the file's own tags
+(`metadata/tags.rs`) when *Save changes into the music files* is on, which
+is the default. The database keeps a copy for speed, plus things that only
+make sense for one listener: play counts, skips, likes, playlists, the audio
+check, and which source each detail came from.
+
+`App::write_files` is the one place that writes tags. It holds back writes to
+the song that is playing until it stops, so the decoder never reads a file
+that is being rewritten.
 
 ## Data
 

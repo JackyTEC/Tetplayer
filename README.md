@@ -22,8 +22,11 @@ fonts are memory-mapped instead of loaded.
   song at once.
 - Playlists, a play queue with *Play next* and *Add to queue*, search across
   titles, artists, albums and genres.
-- Edit any detail. Changes stay in Slopplayer unless you tick *Also save to
-  the file's tags*.
+- Edit any detail. Edits, covers, albums and details found online are
+  written into the music files themselves, so a file you copy or share keeps
+  them (this can be turned off in Settings). Play counts, likes and
+  playlists are personal and stay in Slopplayer.
+- Resizable sidebar; drag its right edge.
 
 **Playback**
 - MP3, FLAC, AAC/M4A, ALAC, Ogg Vorbis, Opus (including YouTube `.webm`
@@ -91,7 +94,32 @@ Online lookups only fill empty fields (or replace guesses taken from the
 file name). Only the title, artist, album and video link are sent. Lookups
 respect `HTTPS_PROXY` if you use a proxy.
 
-For the best results with yt-dlp, download with:
+### Downloading from a link
+
+Paste a YouTube link anywhere in the app (Ctrl+V), or choose *Import* →
+*Download from a link*. Slopplayer asks [yt-dlp](https://github.com/yt-dlp/yt-dlp)
+for the video's details and shows what it found: title, artist, album, year,
+track number, genre, description, channel and link, each with a note on where
+it came from. Tick what you want, change anything, pick how the thumbnail
+becomes the cover (square crop, whole picture, or none) and download.
+
+Everything you chose is written into the file itself: standard tags, the
+front cover, and the video link and channel (as `PURL` and `UPLOADER`, the
+names yt-dlp uses). Copy the file to another computer or player and the
+details go with it.
+
+- yt-dlp is not bundled. If it is missing, Slopplayer offers to download the
+  official build from GitHub into its data folder, and can update it later
+  (Settings → Downloads). You can also point it at your own copy.
+- With [ffmpeg](https://ffmpeg.org) installed, downloads can be Opus (the
+  stream YouTube sends at its best quality) or MP3. Without ffmpeg, the M4A
+  stream is saved unchanged. On Windows: `winget install Gyan.FFmpeg`.
+- A proxy for downloads and lookups can be set in Settings.
+
+Only download things you have the right to keep.
+
+Files you downloaded with yt-dlp yourself are understood too, especially if
+you used:
 
 ```sh
 yt-dlp -x --embed-metadata --embed-thumbnail --write-info-json URL
@@ -107,12 +135,18 @@ push; download them from the run's *Artifacts* section.
 
 You need [Rust](https://rustup.rs) 1.89 or newer.
 
-**Windows**: install Rust with the MSVC toolchain (rustup offers to install
-the Visual Studio build tools). Then:
+**Windows**: Rust needs Microsoft's C++ build tools for its linker. Install
+both, then open a new terminal:
 
-```sh
+```powershell
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive"
+winget install Rustlang.Rustup
 cargo build --release
 ```
+
+If `cargo` is not found after installing, close and reopen the terminal (or
+the editor it runs in) so it picks up the new PATH. `link.exe not found`
+means the C++ build tools are missing.
 
 **Linux**: install the ALSA headers and a C compiler first.
 
@@ -200,4 +234,9 @@ and runs the audio check, without opening a window.
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+Slopplayer is MIT licensed. See [LICENSE](LICENSE).
+
+It is built on open-source libraries with permissive licences (MIT, Apache-2.0,
+BSD, ISC, Zlib, Unicode) plus [Symphonia](https://github.com/pdeljanov/Symphonia)
+under MPL-2.0. See [THIRD-PARTY.md](THIRD-PARTY.md). yt-dlp and ffmpeg are
+separate programs that Slopplayer runs; they are not part of it.

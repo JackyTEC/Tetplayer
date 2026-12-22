@@ -41,7 +41,7 @@ impl EditDialog {
         Self {
             ids,
             fields,
-            write_file: false,
+            write_file: core.settings.save_to_files,
         }
     }
 }
@@ -143,7 +143,7 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                                 };
                                 ui.add(
                                     egui::TextEdit::singleline(text)
-                                        .hint_text(hint)
+                                        .hint_text(super::placeholder(ui, hint))
                                         .desired_width(300.0),
                                 );
                                 ui.end_row();
@@ -265,6 +265,28 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                 });
             if keep {
                 st.dialog = Some(Dialog::Name(d));
+            }
+        }
+        Dialog::Download(mut f) => {
+            let max_h = (ctx.screen_rect().height() - 120.0).max(240.0);
+            window(&t("download.title"))
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                .min_width(720.0)
+                .max_width(720.0)
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(max_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_width(700.0);
+                            if !super::download::show(ui, core, &mut f, out) {
+                                keep = false;
+                            }
+                        });
+                });
+            if keep {
+                st.dialog = Some(Dialog::Download(f));
             }
         }
         Dialog::Confirm {

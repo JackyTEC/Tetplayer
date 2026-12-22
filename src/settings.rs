@@ -44,6 +44,17 @@ pub struct Settings {
     pub disabled_plugins: Vec<String>,
     pub last_import_dir: Option<PathBuf>,
     pub album_tile: f32,
+    /// Write edits, covers and found details into the music files, so they
+    /// travel with the file. Play counts, likes and playlists stay here.
+    pub save_to_files: bool,
+    /// Where downloads go. None means Music/Slopplayer.
+    pub download_folder: Option<PathBuf>,
+    pub download_format: crate::ytdlp::Format,
+    /// Full path to yt-dlp, if it is somewhere Slopplayer cannot find.
+    pub ytdlp_path: String,
+    /// Proxy for downloads and lookups, e.g. "http://127.0.0.1:7890".
+    pub proxy: String,
+    pub sidebar_width: f32,
 }
 
 impl Default for Settings {
@@ -64,11 +75,26 @@ impl Default for Settings {
             disabled_plugins: Vec::new(),
             last_import_dir: None,
             album_tile: 168.0,
+            save_to_files: true,
+            download_folder: None,
+            download_format: crate::ytdlp::Format::Opus,
+            ytdlp_path: String::new(),
+            proxy: String::new(),
+            sidebar_width: 228.0,
         }
     }
 }
 
 impl Settings {
+    pub fn download_folder(&self) -> PathBuf {
+        self.download_folder.clone().unwrap_or_else(|| {
+            directories::UserDirs::new()
+                .and_then(|u| u.audio_dir().map(|p| p.to_path_buf()))
+                .unwrap_or_else(|| crate::paths::data_dir().join("downloads"))
+                .join("Slopplayer")
+        })
+    }
+
     pub fn load() -> Self {
         std::fs::read_to_string(crate::paths::settings_path())
             .ok()

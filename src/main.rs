@@ -15,6 +15,7 @@ mod plugins;
 mod settings;
 mod theme;
 mod ui;
+mod ytdlp;
 
 pub const APP_URL: &str = "https://github.com/JackyTEC/Slopplayer";
 

@@ -10,6 +10,7 @@
 pub mod online;
 pub mod quality;
 pub mod source;
+pub mod tags;
 
 use lofty::prelude::*;
 use std::path::{Path, PathBuf};
@@ -216,11 +217,27 @@ pub fn read(path: &Path) -> ReadResult {
                         t.musicbrainz_id = id.to_string();
                     }
                 }
+                let (url, uploader) = tags::read_extras(tag);
+                if let Some(u) = url {
+                    // A dedicated link field beats a URL found in a comment.
+                    urls.insert(0, u);
+                }
+                if let Some(up) = uploader {
+                    if t.source_uploader.is_empty() {
+                        t.source_uploader = up;
+                        t.origins
+                            .insert("source_uploader".into(), origin::TAGS.into());
+                    }
+                }
                 for item in tag.items() {
-                    if let Some(text) = item.value().text() {
-                        if let Some(u) = source::find_url(text) {
-                            urls.push(u);
+                    let text = match item.value() {
+                        lofty::tag::ItemValue::Text(s) | lofty::tag::ItemValue::Locator(s) => {
+                            s.as_str()
                         }
+                        _ => continue,
+                    };
+                    if let Some(u) = source::find_url(text) {
+                        urls.push(u);
                     }
                 }
                 if cover.is_none() {
@@ -442,45 +459,4 @@ fn folder_cover(path: &Path, stem: &str) -> Option<(Vec<u8>, bool, &'static str)
     }
     best.and_then(|p| std::fs::read(p).ok())
         .map(|b| (b, false, origin::FOLDER))
-}
-
-/// Writes the editable fields back into the file's own tags.
-pub fn write_tags(t: &Track) -> Result<(), String> {
-    use lofty::config::WriteOptions;
-    use lofty::tag::{Tag, TagType};
-
-    let mut tagged = lofty::read_from_path(&t.path).map_err(|e| e.to_string())?;
-    if tagged.primary_tag().is_none() {
-        let tt: TagType = tagged.primary_tag_type();
-        tagged.insert_tag(Tag::new(tt));
-    }
-    let tag = tagged.primary_tag_mut().ok_or("no tag")?;
-
-    fn put(tag: &mut Tag, key: ItemKey, value: &str) {
-        if value.trim().is_empty() {
-            tag.remove_key(&key);
-        } else {
-            tag.insert_text(key, value.trim().to_string());
-        }
-    }
-    put(tag, ItemKey::TrackTitle, &t.title);
-    put(tag, ItemKey::TrackArtist, &t.artist);
-    put(tag, ItemKey::AlbumTitle, &t.album);
-    put(tag, ItemKey::AlbumArtist, &t.album_artist);
-    put(tag, ItemKey::Genre, &t.genre);
-    put(tag, ItemKey::Comment, &t.comment);
-    match t.year {
-        Some(y) => tag.set_year(y as u32),
-        None => tag.remove_year(),
-    }
-    match t.track_no {
-        Some(n) => tag.set_track(n),
-        None => tag.remove_track(),
-    }
-    match t.disc_no {
-        Some(n) => tag.set_disk(n),
-        None => tag.remove_disk(),
-    }
-    tag.save_to_path(&t.path, WriteOptions::default())
-        .map_err(|e| e.to_string())
 }

@@ -1,0 +1,6 @@
+# Licences accepted by `cargo about generate` (see THIRD-PARTY.md).
+accepted = [
+    "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",
+    "ISC", "Zlib", "BSL-1.0", "MPL-2.0", "Unicode-3.0", "CC0-1.0", "0BSD", "Unlicense",
+    "CDLA-Permissive-2.0", "OFL-1.1", "Ubuntu-font-1.0",
+]

@@ -70,7 +70,7 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                 );
                 let edit = egui::TextEdit::singleline(&mut st.search)
                     .id(search_id)
-                    .hint_text(t("sidebar.search"))
+                    .hint_text(super::placeholder(ui, t("sidebar.search")))
                     .frame(false)
                     .desired_width(f32::INFINITY);
                 let resp = ui.add(edit);
@@ -209,6 +209,9 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                 if ui.button(t("import.folder")).clicked() {
                     out.push(Cmd::ImportFolder);
                 }
+                if ui.button(t("download.menu")).clicked() {
+                    out.push(Cmd::OpenDownload(String::new()));
+                }
             },
         );
         if let Some((done, total)) = core.import_progress {
@@ -241,6 +244,24 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                 CornerRadius::same(1),
                 pal.accent,
             );
+        }
+        if let crate::ytdlp::State::Downloading {
+            progress,
+            converting,
+            ..
+        } = &core.download
+        {
+            let text = if *converting {
+                t("download.converting")
+            } else {
+                format!("{} {:.0}%", t("download.downloading"), progress * 100.0)
+            };
+            let r = ui.add(
+                egui::Label::new(egui::RichText::new(text).color(pal.accent)).sense(Sense::click()),
+            );
+            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                out.push(Cmd::OpenDownload(String::new()));
+            }
         }
         if core.lookups_pending > 0 {
             ui.label(

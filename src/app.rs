@@ -34,11 +34,18 @@ pub struct Core {
     pub plugins: Vec<(String, String, String, String, Option<String>)>,
     pub plugin_log: Vec<String>,
     pub media_available: bool,
+    pub download: crate::ytdlp::State,
+    pub tools: crate::ytdlp::Tools,
+    pub ytdlp_version: Option<String>,
+    /// Set while yt-dlp is being installed or updated.
+    pub tool_busy: Option<String>,
 }
 
 enum Picked {
     Import(Vec<PathBuf>),
     Cover(Vec<i64>, PathBuf),
+    YtDlp(PathBuf),
+    DownloadFolder(PathBuf),
 }
 
 pub struct App {
@@ -65,6 +72,14 @@ pub struct App {
     plugin_rev: u64,
     settings_dirty: Option<Instant>,
     ctx: egui::Context,
+    dl_tx: crossbeam_channel::Sender<crate::ytdlp::Msg>,
+    dl_rx: crossbeam_channel::Receiver<crate::ytdlp::Msg>,
+    dl_child: crate::ytdlp::ChildSlot,
+    /// A finished download, waiting for its import: (file, look up afterwards).
+    dl_pending: Option<(PathBuf, bool)>,
+    dl_lookup_after: bool,
+    /// Tag writes held back because the song is playing right now.
+    deferred_writes: std::collections::HashMap<i64, Option<Vec<u8>>>,
 }
 
 fn repainter(ctx: &egui::Context) -> impl Fn() + Send + Sync + Clone + 'static {
@@ -178,6 +193,10 @@ impl App {
             lookups_pending: 0,
             lookups_running: HashSet::new(),
             analysing: HashSet::new(),
+            download: Default::default(),
+            tools: Default::default(),
+            ytdlp_version: None,
+            tool_busy: None,
         };
         let mut ui_state = UiState::new(&ctx);
         if core.lib.albums.is_empty() && !core.lib.tracks.is_empty() {
@@ -193,6 +212,8 @@ impl App {
             .filter(|p| p.exists())
             .collect();
 
+        crate::metadata::online::set_proxy(&core.settings.proxy);
+        let (dl_tx, dl_rx) = crossbeam_channel::unbounded();
         let mut app = Self {
             core,
             ui: ui_state,
@@ -217,7 +238,14 @@ impl App {
             plugin_rev,
             settings_dirty: None,
             ctx,
+            dl_tx,
+            dl_rx,
+            dl_child: Default::default(),
+            dl_pending: None,
+            dl_lookup_after: false,
+            deferred_writes: Default::default(),
         };
+        app.refresh_tools();
         app.start_import(from_args, false);
         app
     }
@@ -256,6 +284,7 @@ impl App {
                 tr.display_artist()
             )));
         self.host.track_started(&tr);
+        self.flush_deferred_writes();
     }
 
     /// Books the time spent on the current song. `skipped` is true when the
@@ -471,6 +500,23 @@ impl App {
                     self.host.track_imported(t);
                 }
             }
+            if let Some((path, lookup)) = self.dl_pending.clone() {
+                if let Some(id) = ids.iter().copied().find(|id| {
+                    self.core
+                        .lib
+                        .get(*id)
+                        .map(|t| t.path == path)
+                        .unwrap_or(false)
+                }) {
+                    self.dl_pending = None;
+                    if lookup {
+                        self.submit_lookup(id, false);
+                    }
+                    if !matches!(self.ui.dialog, Some(Dialog::Download(_))) {
+                        self.apply(Cmd::Navigate(View::Info(id)));
+                    }
+                }
+            }
             if let Some(imp) = &mut self.import {
                 imp.imported.extend(ids);
             }
@@ -535,6 +581,7 @@ impl App {
     }
 
     fn poll_lookups(&mut self) {
+        let mut covers_changed = HashSet::new();
         let mut changed = Vec::new();
         while let Ok((id, outcome)) = self.lookup.rx.try_recv() {
             self.core.lookups_running.remove(&id);
@@ -575,6 +622,7 @@ impl App {
                         {
                             tr.cover = Some(key);
                             tr.origins.insert("cover".into(), from.into());
+                            covers_changed.insert(id);
                             filled += 1;
                         }
                     }
@@ -611,8 +659,16 @@ impl App {
             changed.push(id);
         }
         if !changed.is_empty() {
-            self.share_album_covers(&changed);
             self.core.lib.save_many(&changed);
+            for id in &changed {
+                let cover = if covers_changed.contains(id) {
+                    self.cover_bytes(*id)
+                } else {
+                    None
+                };
+                self.write_files(&[*id], cover, false);
+            }
+            self.share_album_covers(&changed);
         }
         self.core.lookups_pending = self.lookup.pending();
     }
@@ -645,6 +701,10 @@ impl App {
         }
         if !extra.is_empty() {
             self.core.lib.save_many(&extra);
+            for id in &extra {
+                let cover = self.cover_bytes(*id);
+                self.write_files(&[*id], cover, false);
+            }
         }
     }
 
@@ -673,21 +733,37 @@ impl App {
                     }
                     self.start_import(paths, false);
                 }
-                Picked::Cover(ids, path) => match std::fs::read(&path)
-                    .ok()
-                    .and_then(|b| crate::covers::store(&b, false))
-                {
-                    Some(key) => {
-                        for id in &ids {
-                            if let Some(tr) = self.core.lib.get_mut(*id) {
-                                tr.cover = Some(key.clone());
-                                tr.origins.insert("cover".into(), origin::USER.into());
+                Picked::Cover(ids, path) => {
+                    let bytes = std::fs::read(&path).ok();
+                    match bytes
+                        .as_deref()
+                        .and_then(|b| crate::covers::store(b, false))
+                    {
+                        Some(key) => {
+                            for id in &ids {
+                                if let Some(tr) = self.core.lib.get_mut(*id) {
+                                    tr.cover = Some(key.clone());
+                                    tr.origins.insert("cover".into(), origin::USER.into());
+                                }
                             }
+                            self.core.lib.save_many(&ids);
+                            let embed = bytes
+                                .as_deref()
+                                .and_then(|b| crate::covers::prepare_embed(b, false, 1200));
+                            self.write_files(&ids, embed, false);
                         }
-                        self.core.lib.save_many(&ids);
+                        None => self.ui.toast(t("cover.unreadable")),
                     }
-                    None => self.ui.toast(t("cover.unreadable")),
-                },
+                }
+                Picked::YtDlp(path) => {
+                    self.core.settings.ytdlp_path = path.to_string_lossy().into_owned();
+                    self.settings_dirty = Some(Instant::now());
+                    self.refresh_tools();
+                }
+                Picked::DownloadFolder(path) => {
+                    self.core.settings.download_folder = Some(path);
+                    self.settings_dirty = Some(Instant::now());
+                }
             }
         }
     }
@@ -707,6 +783,8 @@ impl App {
                     .pick_files()
                     .map(Picked::Import),
                 "folder" => dlg.pick_folder().map(|f| Picked::Import(vec![f])),
+                "dlfolder" => dlg.pick_folder().map(Picked::DownloadFolder),
+                "ytdlp" => dlg.pick_file().map(Picked::YtDlp),
                 _ => dlg
                     .add_filter(t("import.filter_images"), &["jpg", "jpeg", "png", "webp"])
                     .pick_file()
@@ -751,6 +829,7 @@ impl App {
                         if tr.set_field(&field, &value) {
                             tr.origins.insert(field, "plugin".into());
                             self.core.lib.save(track);
+                            self.write_files(&[track], None, false);
                         }
                     }
                 }
@@ -831,6 +910,17 @@ impl App {
                 || i.pointer.button_pressed(egui::PointerButton::Extra1)
             {
                 cmds.push(Cmd::Back);
+            }
+            // Pasting a link anywhere outside a text box opens the download dialog.
+            if !typing && self.ui.dialog.is_none() {
+                for e in &i.events {
+                    if let egui::Event::Paste(text) = e {
+                        let text = text.trim();
+                        if text.starts_with("http://") || text.starts_with("https://") {
+                            cmds.push(Cmd::OpenDownload(text.to_string()));
+                        }
+                    }
+                }
             }
             if !typing && self.ui.dialog.is_none() && i.consume_key(Modifiers::NONE, Key::Space) {
                 cmds.push(Cmd::Toggle);
@@ -933,7 +1023,6 @@ impl App {
                 changes,
                 write_file,
             } => {
-                let mut errors = 0;
                 for id in &ids {
                     if let Some(tr) = self.core.lib.get_mut(*id) {
                         for (field, value) in &changes {
@@ -941,24 +1030,11 @@ impl App {
                                 tr.origins.insert(field.clone(), origin::USER.into());
                             }
                         }
-                        if write_file {
-                            if let Err(e) = crate::metadata::write_tags(tr) {
-                                log::warn!("Writing tags to {} failed: {e}", tr.path.display());
-                                errors += 1;
-                            } else if let Ok(md) = std::fs::metadata(&tr.path) {
-                                tr.modified = md
-                                    .modified()
-                                    .ok()
-                                    .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-                                    .map(|d| d.as_secs() as i64)
-                                    .unwrap_or(tr.modified);
-                            }
-                        }
                     }
                 }
                 self.core.lib.save_many(&ids);
-                if errors > 0 {
-                    self.ui.toast(tn("edit.write_failed", errors));
+                if write_file {
+                    self.write_files(&ids, None, true);
                 }
             }
             Cmd::Lookup(ids) => {
@@ -1106,6 +1182,7 @@ impl App {
                     }
                 }
                 self.core.lib.save_many(&ids);
+                self.write_files(&ids, None, false);
                 self.ui
                     .toast(tn("album.added", ids.len() as u64).replace("{name}", &album));
             }
@@ -1122,6 +1199,245 @@ impl App {
             Cmd::ClearQueue => self.core.queue.clear_manual(),
             Cmd::RunPluginCommand(i) => self.host.run_command(i),
             Cmd::ApplySettings(new) => self.apply_settings(*new),
+            Cmd::SetSidebarWidth(w) => {
+                self.core.settings.sidebar_width = w.clamp(ui::SIDEBAR_MIN, ui::SIDEBAR_MAX);
+                self.settings_dirty = Some(Instant::now());
+            }
+            Cmd::OpenDownload(url) => {
+                let url = url.trim().to_string();
+                let fetch = !url.is_empty()
+                    && self.core.tools.ytdlp.is_some()
+                    && !self.core.download.busy();
+                self.ui.dialog = Some(Dialog::Download(Box::new(ui::download::DownloadForm::new(
+                    url.clone(),
+                ))));
+                if fetch {
+                    self.apply(Cmd::FetchVideo(url));
+                }
+            }
+            Cmd::FetchVideo(url) => {
+                if self.core.download.busy() {
+                    return;
+                }
+                self.core.download = crate::ytdlp::State::Fetching;
+                let tools = self.core.tools.clone();
+                let tx = self.dl_tx.clone();
+                let rp = repainter(&self.ctx);
+                std::thread::spawn(move || {
+                    let info = crate::ytdlp::fetch_info(&tools, &url).map(Box::new);
+                    let _ = tx.send(crate::ytdlp::Msg::Info(info));
+                    rp();
+                });
+            }
+            Cmd::StartDownload(req) => {
+                if self.core.download.busy() {
+                    return;
+                }
+                let title = if req.track.title.is_empty() {
+                    req.file_stem.clone()
+                } else {
+                    req.track.title.clone()
+                };
+                self.core.download = crate::ytdlp::State::Downloading {
+                    title,
+                    progress: 0.0,
+                    converting: false,
+                };
+                let tools = self.core.tools.clone();
+                let tx = self.dl_tx.clone();
+                let slot = self.dl_child.clone();
+                let rp = repainter(&self.ctx);
+                self.dl_pending = None;
+                let lookup_after = req.lookup_after;
+                std::thread::spawn(move || {
+                    let tx2 = tx.clone();
+                    let rp2 = rp.clone();
+                    let r = crate::ytdlp::download(&tools, &req, &slot, move |p| {
+                        let _ = tx2.send(crate::ytdlp::Msg::Progress(p));
+                        rp2();
+                    });
+                    let _ = tx.send(crate::ytdlp::Msg::Done(r));
+                    rp();
+                });
+                self.dl_lookup_after = lookup_after;
+            }
+            Cmd::CancelDownload => crate::ytdlp::cancel(&self.dl_child),
+            Cmd::ClearDownload => {
+                if !self.core.download.busy() {
+                    self.core.download = crate::ytdlp::State::Idle;
+                }
+            }
+            Cmd::InstallYtDlp => {
+                self.core.tool_busy = Some(t("download.installing"));
+                let tx = self.dl_tx.clone();
+                let rp = repainter(&self.ctx);
+                std::thread::spawn(move || {
+                    let r = crate::ytdlp::install().and_then(|p| crate::ytdlp::version(&p));
+                    let _ = tx.send(crate::ytdlp::Msg::Tool(r));
+                    rp();
+                });
+            }
+            Cmd::UpdateYtDlp => {
+                let Some(path) = self.core.tools.ytdlp.clone() else {
+                    return;
+                };
+                self.core.tool_busy = Some(t("settings.ytdlp_updating"));
+                let tx = self.dl_tx.clone();
+                let rp = repainter(&self.ctx);
+                std::thread::spawn(move || {
+                    let _ = tx.send(crate::ytdlp::Msg::Tool(crate::ytdlp::update(&path)));
+                    rp();
+                });
+            }
+            Cmd::PickYtDlp => self.pick("ytdlp", Vec::new()),
+            Cmd::PickDownloadFolder => self.pick("dlfolder", Vec::new()),
+        }
+    }
+
+    /// Looks for yt-dlp and ffmpeg again and reads yt-dlp's version in the
+    /// background.
+    fn refresh_tools(&mut self) {
+        self.core.tools = crate::ytdlp::find(&self.core.settings.ytdlp_path);
+        self.core.ytdlp_version = None;
+        if let Some(p) = self.core.tools.ytdlp.clone() {
+            let tx = self.dl_tx.clone();
+            let rp = repainter(&self.ctx);
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::ytdlp::Msg::Version(crate::ytdlp::version(&p).ok()));
+                rp();
+            });
+        }
+    }
+
+    fn poll_downloads(&mut self) {
+        use crate::ytdlp::{Msg, Progress, State};
+        while let Ok(msg) = self.dl_rx.try_recv() {
+            match msg {
+                Msg::Info(Ok(info)) => self.core.download = State::Ready(info),
+                Msg::Info(Err(e)) => self.core.download = State::Failed(e),
+                Msg::Progress(p) => {
+                    if let State::Downloading {
+                        progress,
+                        converting,
+                        ..
+                    } = &mut self.core.download
+                    {
+                        match p {
+                            Progress::Percent(v) => *progress = v,
+                            Progress::Converting => *converting = true,
+                        }
+                    }
+                }
+                Msg::Done(Ok((path, warning))) => {
+                    let name = path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    self.ui.toast(tf("download.saved", &[("name", &name)]));
+                    self.dl_pending = Some((path.clone(), self.dl_lookup_after));
+                    self.start_import(vec![path.clone()], true);
+                    self.core.download = State::Done { path, warning };
+                }
+                Msg::Done(Err(e)) => {
+                    if e == "cancelled" {
+                        self.ui.toast(t("download.cancelled"));
+                        self.core.download = State::Idle;
+                    } else {
+                        self.core.download = State::Failed(e);
+                    }
+                }
+                Msg::Tool(r) => {
+                    self.core.tool_busy = None;
+                    match r {
+                        Ok(v) => {
+                            self.ui
+                                .toast(tf("settings.ytdlp_ready", &[("version", &v)]));
+                            self.refresh_tools();
+                        }
+                        Err(e) => self.ui.toast(tf("settings.ytdlp_failed", &[("error", &e)])),
+                    }
+                }
+                Msg::Version(v) => self.core.ytdlp_version = v,
+            }
+        }
+    }
+
+    /// Cover bytes from the cache, for embedding.
+    fn cover_bytes(&self, id: i64) -> Option<Vec<u8>> {
+        let key = self.core.lib.get(id)?.cover.clone()?;
+        std::fs::read(crate::covers::cover_path(&key)).ok()
+    }
+
+    /// Writes the library's details for `ids` into the files. `force` writes
+    /// even when "save changes into the music files" is off (the user ticked
+    /// the box in the edit dialog). The song that is playing is written once
+    /// it stops, so the decoder is not reading a file being rewritten.
+    fn write_files(&mut self, ids: &[i64], cover: Option<Vec<u8>>, force: bool) {
+        if !force && !self.core.settings.save_to_files {
+            return;
+        }
+        let mut failed = 0u64;
+        let mut cannot = 0u64;
+        for id in ids {
+            if Some(*id) == self.core.current && self.core.status.state != State::Stopped {
+                let entry = self.deferred_writes.entry(*id).or_insert(None);
+                if cover.is_some() {
+                    *entry = cover.clone();
+                }
+                continue;
+            }
+            match self.write_one(*id, cover.as_deref()) {
+                Ok(()) => {}
+                Err(true) => cannot += 1,
+                Err(false) => failed += 1,
+            }
+        }
+        if failed > 0 {
+            self.ui.toast(tn("edit.write_failed", failed));
+        }
+        if force && cannot > 0 {
+            self.ui.toast(tn("edit.cannot_hold", cannot));
+        }
+    }
+
+    /// Err(true): the format cannot hold tags. Err(false): writing failed.
+    fn write_one(&mut self, id: i64, cover: Option<&[u8]>) -> Result<(), bool> {
+        let Some(tr) = self.core.lib.get(id) else {
+            return Ok(());
+        };
+        if !crate::metadata::tags::can_hold_tags(&tr.path) {
+            return Err(true);
+        }
+        if let Err(e) = crate::metadata::tags::write(
+            tr,
+            crate::metadata::tags::Extras {
+                cover,
+                source: true,
+            },
+        ) {
+            log::warn!("Writing tags to {} failed: {e}", tr.path.display());
+            return Err(false);
+        }
+        let modified = crate::metadata::tags::modified_time(&tr.path);
+        if let (Some(tr), Some(m)) = (self.core.lib.get_mut(id), modified) {
+            tr.modified = m;
+        }
+        self.core.lib.save_stats(id);
+        Ok(())
+    }
+
+    fn flush_deferred_writes(&mut self) {
+        let pending: Vec<(i64, Option<Vec<u8>>)> = self
+            .deferred_writes
+            .iter()
+            .filter(|(id, _)| {
+                Some(**id) != self.core.current || self.core.status.state == State::Stopped
+            })
+            .map(|(id, c)| (*id, c.clone()))
+            .collect();
+        for (id, cover) in pending {
+            self.deferred_writes.remove(&id);
+            let _ = self.write_one(id, cover.as_deref());
         }
     }
 
@@ -1148,6 +1464,13 @@ impl App {
                 self.cjk_loaded = want;
             }
         }
+        if old.proxy != s.proxy {
+            crate::metadata::online::set_proxy(&s.proxy);
+        }
+        if old.ytdlp_path != s.ytdlp_path {
+            self.refresh_tools();
+        }
+        let s = &self.core.settings;
         if old.disabled_plugins != s.disabled_plugins {
             self.ui.toast(t("settings.restart_plugins"));
         }
@@ -1218,6 +1541,7 @@ impl eframe::App for App {
         self.poll_import();
         self.poll_lookups();
         self.poll_workers();
+        self.poll_downloads();
         let timer = self.apply_plugin_actions();
 
         let mut cmds = Vec::new();
@@ -1262,6 +1586,9 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.finish_current(false);
+        self.engine.stop();
+        self.core.status.state = State::Stopped;
+        self.flush_deferred_writes();
         self.core.settings.save();
     }
 }

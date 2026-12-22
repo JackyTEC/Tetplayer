@@ -1,0 +1,542 @@
+//! Downloading songs with yt-dlp.
+//!
+//! yt-dlp is a separate program. Slopplayer finds it (Settings path, its own
+//! tools folder, then PATH) or installs the official standalone build from
+//! GitHub into the tools folder when the user asks. ffmpeg is optional: with
+//! it, downloads can be Opus or MP3; without it, the native M4A stream is
+//! saved as-is.
+//!
+//! Tags and cover art are written by Slopplayer itself (see
+//! `metadata/tags.rs`), so they end up in the file even without ffmpeg.
+
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+
+use crate::library::Track;
+use crate::metadata::source;
+
+#[derive(Clone, Debug, Default)]
+pub struct Tools {
+    pub ytdlp: Option<PathBuf>,
+    pub ffmpeg: Option<PathBuf>,
+}
+
+pub fn tools_dir() -> PathBuf {
+    let d = crate::paths::data_dir().join("tools");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+fn exe(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
+}
+
+fn on_path(name: &str) -> Option<PathBuf> {
+    let file = exe(name);
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|p| p.join(&file))
+            .find(|p| p.is_file())
+    })
+}
+
+/// Looks for yt-dlp and ffmpeg. `custom` is the path from Settings.
+pub fn find(custom: &str) -> Tools {
+    let ytdlp = Some(PathBuf::from(custom.trim()))
+        .filter(|p| !custom.trim().is_empty() && p.is_file())
+        .or_else(|| Some(tools_dir().join(exe("yt-dlp"))).filter(|p| p.is_file()))
+        .or_else(|| on_path("yt-dlp"));
+    let ffmpeg = Some(tools_dir().join(exe("ffmpeg")))
+        .filter(|p| p.is_file())
+        .or_else(|| on_path("ffmpeg"));
+    Tools { ytdlp, ffmpeg }
+}
+
+/// A command that does not flash a console window on Windows and talks UTF-8.
+fn command(program: &Path) -> Command {
+    let mut c = Command::new(program);
+    c.env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
+}
+
+fn common_args(c: &mut Command) {
+    c.args(["--no-playlist", "--no-warnings", "--encoding", "utf-8"]);
+    let proxy = crate::metadata::online::proxy();
+    if !proxy.is_empty() {
+        c.args(["--proxy", &proxy]);
+    }
+}
+
+/// What yt-dlp knows about a video, plus its thumbnail.
+#[derive(Clone, Debug, Default)]
+pub struct VideoInfo {
+    pub id: String,
+    pub url: String,
+    pub extractor: String,
+    pub title: String,
+    pub channel: String,
+    pub artist: String,
+    pub track: String,
+    pub album: String,
+    pub album_artist: String,
+    pub genre: String,
+    pub track_number: Option<u32>,
+    pub release_year: Option<i32>,
+    pub upload_year: Option<i32>,
+    pub description: String,
+    pub duration_s: f64,
+    pub thumbnail: Option<Vec<u8>>,
+}
+
+fn s(v: &serde_json::Value, k: &str) -> String {
+    match v.get(k) {
+        Some(serde_json::Value::String(x)) => x.trim().to_string(),
+        // Newer yt-dlp versions give lists for artists and similar.
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(|x| x.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => String::new(),
+    }
+}
+
+fn year(text: &str) -> Option<i32> {
+    text.get(..4).and_then(|y| y.parse().ok())
+}
+
+pub fn parse_info(v: &serde_json::Value) -> VideoInfo {
+    let artist = {
+        let a = s(v, "artists");
+        if a.is_empty() {
+            s(v, "artist")
+        } else {
+            a
+        }
+    };
+    let album_artist = {
+        let a = s(v, "album_artists");
+        if a.is_empty() {
+            s(v, "album_artist")
+        } else {
+            a
+        }
+    };
+    let channel = {
+        let c = s(v, "channel");
+        if c.is_empty() {
+            s(v, "uploader")
+        } else {
+            c
+        }
+    };
+    VideoInfo {
+        id: s(v, "id"),
+        url: {
+            let u = s(v, "webpage_url");
+            if u.is_empty() {
+                s(v, "original_url")
+            } else {
+                u
+            }
+        },
+        extractor: source::kind_from_extractor(&s(v, "extractor_key")),
+        title: s(v, "title"),
+        channel,
+        artist,
+        track: s(v, "track"),
+        album: s(v, "album"),
+        album_artist,
+        genre: {
+            let g = s(v, "genres");
+            if g.is_empty() {
+                s(v, "genre")
+            } else {
+                g
+            }
+        },
+        track_number: v
+            .get("track_number")
+            .and_then(|x| x.as_u64())
+            .map(|n| n as u32),
+        release_year: v
+            .get("release_year")
+            .and_then(|x| x.as_i64())
+            .map(|y| y as i32)
+            .or_else(|| year(&s(v, "release_date"))),
+        upload_year: year(&s(v, "upload_date")),
+        description: s(v, "description"),
+        duration_s: v.get("duration").and_then(|x| x.as_f64()).unwrap_or(0.0),
+        thumbnail: None,
+    }
+}
+
+fn last_error(stderr: &str) -> String {
+    stderr
+        .lines()
+        .rev()
+        .find(|l| l.contains("ERROR"))
+        .or_else(|| stderr.lines().rev().find(|l| !l.trim().is_empty()))
+        .map(|l| l.trim().trim_start_matches("ERROR:").trim().to_string())
+        .unwrap_or_else(|| "yt-dlp stopped without saying why".into())
+}
+
+/// Asks yt-dlp for the video's details (no download), then fetches the
+/// thumbnail.
+pub fn fetch_info(tools: &Tools, url: &str) -> Result<VideoInfo, String> {
+    let ytdlp = tools.ytdlp.as_ref().ok_or("yt-dlp not found")?;
+    let mut c = command(ytdlp);
+    common_args(&mut c);
+    c.args(["-J", "--", url]);
+    let out = c
+        .output()
+        .map_err(|e| format!("could not start yt-dlp: {e}"))?;
+    if !out.status.success() {
+        return Err(last_error(&String::from_utf8_lossy(&out.stderr)));
+    }
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("unexpected yt-dlp output: {e}"))?;
+    if v.get("_type").and_then(|t| t.as_str()) == Some("playlist") {
+        return Err("playlist".into());
+    }
+    let mut info = parse_info(&v);
+
+    // Thumbnail: the full-size JPEG for YouTube, otherwise what yt-dlp offers.
+    let http = crate::metadata::online::Http::new();
+    let mut candidates = Vec::new();
+    if info.extractor.starts_with("youtube") && !info.id.is_empty() {
+        candidates.push(format!(
+            "https://i.ytimg.com/vi/{}/maxresdefault.jpg",
+            info.id
+        ));
+        candidates.push(format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", info.id));
+    }
+    let thumb = s(&v, "thumbnail");
+    if !thumb.is_empty() {
+        candidates.push(thumb);
+    }
+    for u in candidates {
+        if let Ok(Some(bytes)) = http.bytes(&u) {
+            if image::load_from_memory(&bytes).is_ok() {
+                info.thumbnail = Some(bytes);
+                break;
+            }
+        }
+    }
+    Ok(info)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    /// Opus, the stream YouTube sends at its best quality. Needs ffmpeg.
+    #[default]
+    Opus,
+    /// AAC in M4A. Works without ffmpeg.
+    M4a,
+    /// Re-encoded to MP3 for old players. Needs ffmpeg.
+    Mp3,
+}
+
+impl Format {
+    pub fn needs_ffmpeg(self) -> bool {
+        matches!(self, Format::Opus | Format::Mp3)
+    }
+}
+
+/// Removes characters that are not allowed in file names on Windows.
+pub fn safe_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim().trim_end_matches(['.', ' ']).to_string();
+    let mut out: String = cleaned.chars().take(150).collect();
+    if out.is_empty() {
+        out = "download".into();
+    }
+    out
+}
+
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub url: String,
+    /// Run an online lookup for anything still empty after the download.
+    pub lookup_after: bool,
+    pub folder: PathBuf,
+    pub file_stem: String,
+    pub format: Format,
+    /// The details to write into the file. `path` is filled in after download.
+    pub track: Track,
+    /// Cover image bytes to embed, already cropped.
+    pub cover: Option<Vec<u8>>,
+}
+
+/// Where the download dialog is up to. Lives in `Core` so the dialog can be
+/// closed and reopened while a download runs.
+#[derive(Clone, Debug, Default)]
+pub enum State {
+    #[default]
+    Idle,
+    Fetching,
+    Ready(Box<VideoInfo>),
+    Downloading {
+        title: String,
+        progress: f32,
+        converting: bool,
+    },
+    Done {
+        path: PathBuf,
+        warning: Option<String>,
+    },
+    Failed(String),
+}
+
+impl State {
+    pub fn busy(&self) -> bool {
+        matches!(self, State::Fetching | State::Downloading { .. })
+    }
+}
+
+pub enum Msg {
+    Info(Result<Box<VideoInfo>, String>),
+    Progress(Progress),
+    Done(Result<(PathBuf, Option<String>), String>),
+    /// Result of installing or updating yt-dlp: its version.
+    Tool(Result<String, String>),
+    Version(Option<String>),
+}
+
+pub enum Progress {
+    Percent(f32),
+    Converting,
+}
+
+/// Kept so the download can be cancelled.
+pub type ChildSlot = Arc<Mutex<Option<Child>>>;
+
+/// Downloads, then writes the chosen details into the file. Returns the
+/// file and a warning if the tags could not be written.
+pub fn download(
+    tools: &Tools,
+    req: &Request,
+    slot: &ChildSlot,
+    progress: impl Fn(Progress),
+) -> Result<(PathBuf, Option<String>), String> {
+    let ytdlp = tools.ytdlp.as_ref().ok_or("yt-dlp not found")?;
+    let _ = std::fs::create_dir_all(&req.folder);
+
+    // Don't overwrite a file with the same name.
+    let mut stem = safe_file_name(&req.file_stem);
+    let taken = |stem: &str| {
+        ["opus", "m4a", "mp3", "webm", "ogg"]
+            .iter()
+            .any(|e| req.folder.join(format!("{stem}.{e}")).exists())
+    };
+    if taken(&stem) {
+        let base = stem.clone();
+        let mut n = 2;
+        while taken(&format!("{base} ({n})")) {
+            n += 1;
+        }
+        stem = format!("{base} ({n})");
+    }
+    let template = req.folder.join(format!("{stem}.%(ext)s"));
+
+    let mut c = command(ytdlp);
+    common_args(&mut c);
+    c.args(["--newline", "--quiet", "--progress", "--no-mtime"]);
+    c.args([
+        "--progress-template",
+        "download:SLOPPCT %(progress._percent_str)s",
+    ]);
+    c.args(["--print", "after_move:SLOPFILE %(filepath)s"]);
+    c.arg("-o").arg(&template);
+    let ffmpeg = tools.ffmpeg.as_ref();
+    if let Some(f) = ffmpeg {
+        c.arg("--ffmpeg-location").arg(f);
+    }
+    match (req.format, ffmpeg.is_some()) {
+        (Format::Opus, true) => c.args(["-f", "bestaudio", "-x", "--audio-format", "opus"]),
+        (Format::Mp3, true) => c.args([
+            "-f",
+            "bestaudio",
+            "-x",
+            "--audio-format",
+            "mp3",
+            "--audio-quality",
+            "0",
+        ]),
+        (_, true) => c.args([
+            "-f",
+            "bestaudio[ext=m4a]/bestaudio",
+            "-x",
+            "--audio-format",
+            "m4a",
+        ]),
+        // No ffmpeg: take the M4A stream as it is.
+        (_, false) => c.args(["-f", "bestaudio[ext=m4a]/bestaudio"]),
+    };
+    c.arg("--").arg(&req.url);
+    c.stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::null());
+
+    let mut child = c
+        .spawn()
+        .map_err(|e| format!("could not start yt-dlp: {e}"))?;
+    let stdout = child.stdout.take().ok_or("no output from yt-dlp")?;
+    let mut stderr = child.stderr.take().ok_or("no output from yt-dlp")?;
+    *slot.lock().unwrap() = Some(child);
+    let err_thread = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = stderr.read_to_string(&mut s);
+        s
+    });
+
+    let mut file: Option<PathBuf> = None;
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        if let Some(p) = line.strip_prefix("SLOPFILE ") {
+            file = Some(PathBuf::from(p.trim()));
+        } else if let Some(p) = line.strip_prefix("SLOPPCT ") {
+            let pct: f32 = p.trim().trim_end_matches('%').trim().parse().unwrap_or(0.0);
+            progress(if pct >= 100.0 {
+                Progress::Converting
+            } else {
+                Progress::Percent(pct / 100.0)
+            });
+        }
+    }
+    let status = slot.lock().unwrap().take().map(|mut c| c.wait());
+    let stderr = err_thread.join().unwrap_or_default();
+    match status {
+        Some(Ok(s)) if s.success() => {}
+        Some(Ok(_)) => return Err(last_error(&stderr)),
+        Some(Err(e)) => return Err(e.to_string()),
+        None => return Err("cancelled".into()),
+    }
+    let path = file
+        .filter(|p| p.is_file())
+        .ok_or("yt-dlp finished but the file is missing")?;
+
+    let mut track = req.track.clone();
+    track.path = path.clone();
+    let warning = crate::metadata::tags::write(
+        &track,
+        crate::metadata::tags::Extras {
+            cover: req.cover.as_deref(),
+            source: true,
+        },
+    )
+    .err();
+    Ok((path, warning))
+}
+
+pub fn cancel(slot: &ChildSlot) {
+    if let Some(child) = slot.lock().unwrap().as_mut() {
+        let _ = child.kill();
+    }
+}
+
+/// Official standalone yt-dlp builds, so no Python is needed.
+fn release_asset() -> Option<&'static str> {
+    if cfg!(windows) {
+        Some("yt-dlp.exe")
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some("yt-dlp_linux")
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Some("yt-dlp_linux_aarch64")
+    } else {
+        None
+    }
+}
+
+/// Downloads yt-dlp from its GitHub releases into the tools folder.
+pub fn install() -> Result<PathBuf, String> {
+    let asset = release_asset().ok_or("no yt-dlp build for this system")?;
+    let url = format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{asset}");
+    let dest = tools_dir().join(exe("yt-dlp"));
+    crate::metadata::online::Http::new().download_to(&url, &dest)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755));
+    }
+    version(&dest).map(|_| dest)
+}
+
+pub fn version(ytdlp: &Path) -> Result<String, String> {
+    let out = command(ytdlp)
+        .arg("--version")
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        Err(last_error(&String::from_utf8_lossy(&out.stderr)))
+    }
+}
+
+/// Runs yt-dlp's own updater. Sites change often, so an old yt-dlp is the
+/// most common reason downloads fail.
+pub fn update(ytdlp: &Path) -> Result<String, String> {
+    let mut c = command(ytdlp);
+    let proxy = crate::metadata::online::proxy();
+    if !proxy.is_empty() {
+        c.args(["--proxy", &proxy]);
+    }
+    let out = c.arg("-U").output().map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    if out.status.success() {
+        version(ytdlp)
+    } else {
+        Err(last_error(&(text + &String::from_utf8_lossy(&out.stderr))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(
+            safe_file_name("AC/DC: Back in Black?"),
+            "AC_DC_ Back in Black_"
+        );
+        assert_eq!(safe_file_name("  ...  "), "download");
+    }
+
+    #[test]
+    fn info_from_youtube_music() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"id":"abc","webpage_url":"https://www.youtube.com/watch?v=abc","extractor_key":"Youtube",
+            "title":"Song","channel":"Band - Topic","artists":["Band","Guest"],"track":"Song","album":"LP",
+            "release_year":2020,"upload_date":"20200101"}"#,
+        )
+        .unwrap();
+        let i = parse_info(&v);
+        assert_eq!(i.artist, "Band, Guest");
+        assert_eq!(i.album, "LP");
+        assert_eq!(i.release_year, Some(2020));
+        assert_eq!(i.extractor, "youtube");
+    }
+}

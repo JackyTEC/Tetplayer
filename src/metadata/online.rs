@@ -65,13 +65,27 @@ pub enum Outcome {
     Failed(String),
 }
 
+/// Proxy for every outgoing request (lookups, covers, yt-dlp), from
+/// Settings. Empty means "use HTTPS_PROXY / ALL_PROXY if set".
+static PROXY: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+pub fn set_proxy(p: &str) {
+    *PROXY.write().unwrap() = p.trim().to_string();
+}
+
+pub fn proxy() -> String {
+    PROXY.read().unwrap().clone()
+}
+
 pub struct Http {
     agent: ureq::Agent,
+    proxy: String,
 }
 
 impl Http {
     pub fn new() -> Self {
-        let agent = ureq::AgentBuilder::new()
+        let proxy = proxy();
+        let mut builder = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(8))
             .timeout(Duration::from_secs(20))
             .user_agent(&format!(
@@ -80,9 +94,17 @@ impl Http {
                 crate::APP_URL
             ))
             // Respect HTTPS_PROXY / ALL_PROXY so lookups work behind a proxy.
-            .try_proxy_from_env(true)
-            .build();
-        Self { agent }
+            .try_proxy_from_env(true);
+        if !proxy.is_empty() {
+            match ureq::Proxy::new(&proxy) {
+                Ok(p) => builder = builder.proxy(p),
+                Err(e) => log::warn!("Ignoring proxy {proxy}: {e}"),
+            }
+        }
+        Self {
+            agent: builder.build(),
+            proxy,
+        }
     }
 
     pub fn json(
@@ -99,6 +121,27 @@ impl Http {
             Err(ureq::Error::Status(404, _)) => Ok(None),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    /// True if the proxy setting changed since this client was made.
+    pub fn stale(&self) -> bool {
+        self.proxy != proxy()
+    }
+
+    /// Streams a large download to `dest` (used to install yt-dlp).
+    pub fn download_to(&self, url: &str, dest: &std::path::Path) -> Result<(), String> {
+        let resp = self
+            .agent
+            .get(url)
+            .timeout(Duration::from_secs(300))
+            .call()
+            .map_err(|e| e.to_string())?;
+        let tmp = dest.with_extension("part");
+        let mut out = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        std::io::copy(&mut resp.into_reader().take(200 * 1024 * 1024), &mut out)
+            .map_err(|e| e.to_string())?;
+        drop(out);
+        std::fs::rename(&tmp, dest).map_err(|e| e.to_string())
     }
 
     pub fn bytes(&self, url: &str) -> Result<Option<Vec<u8>>, String> {
@@ -478,9 +521,12 @@ impl Worker {
         std::thread::Builder::new()
             .name("lookup".into())
             .spawn(move || {
-                let http = Http::new();
+                let mut http = Http::new();
                 let mut providers = default_providers();
                 while let Ok(mut q) = rx_q.recv() {
+                    if http.stale() {
+                        http = Http::new();
+                    }
                     let id = q.track_id;
                     let mut found = Found::default();
                     let mut error = None;

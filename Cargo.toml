@@ -32,7 +32,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 mlua = { version = "0.10", features = ["lua54", "vendored"] }
 
 # Online lookups (MusicBrainz, Cover Art Archive, YouTube oEmbed).
-ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+ureq = { version = "2", default-features = false, features = ["tls", "native-certs", "json", "socks-proxy"] }
 
 # Native file dialogs. xdg-portal on Linux needs no GTK.
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }

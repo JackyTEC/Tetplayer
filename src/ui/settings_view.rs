@@ -127,6 +127,9 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
             heading(ui, &t("settings.library"));
             ui.label(tn("count.songs", core.lib.tracks.len() as u64));
             ui.add_space(6.0);
+            ui.checkbox(&mut draft.save_to_files, t("settings.save_to_files"));
+            hint(ui, &t("settings.save_to_files_hint"));
+            ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 if secondary_button(ui, None, &t("settings.rescan")).clicked() {
                     out.push(Cmd::Rescan);
@@ -144,6 +147,95 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
             });
             hint(ui, &t("settings.files_untouched"));
             ui.label(muted(ui, crate::paths::data_dir().display().to_string()).monospace());
+
+            heading(ui, &t("settings.downloads"));
+            egui::Grid::new("downloads")
+                .num_columns(2)
+                .spacing([24.0, 10.0])
+                .show(ui, |ui| {
+                    ui.label("yt-dlp");
+                    ui.horizontal_wrapped(|ui| match (&core.tools.ytdlp, &core.ytdlp_version) {
+                        (Some(p), v) => {
+                            let v = v.clone().unwrap_or_default();
+                            ui.label(muted(ui, format!("{v}  {}", p.display())));
+                        }
+                        (None, _) => {
+                            ui.label(
+                                RichText::new(t("settings.ytdlp_missing"))
+                                    .color(palette(ui).danger),
+                            );
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("");
+                    ui.horizontal_wrapped(|ui| {
+                        let busy = core.tool_busy.is_some();
+                        if let Some(b) = &core.tool_busy {
+                            ui.spinner();
+                            ui.label(muted(ui, b));
+                        } else if core.tools.ytdlp.is_some() {
+                            if secondary_button(ui, None, &t("settings.ytdlp_update")).clicked() {
+                                out.push(Cmd::UpdateYtDlp);
+                            }
+                        } else if ui
+                            .add_enabled_ui(!busy, |ui| {
+                                secondary_button(ui, None, &t("download.install_ytdlp"))
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            out.push(Cmd::InstallYtDlp);
+                        }
+                        if secondary_button(ui, None, &t("download.choose_ytdlp")).clicked() {
+                            out.push(Cmd::PickYtDlp);
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("ffmpeg");
+                    match &core.tools.ffmpeg {
+                        Some(p) => ui.label(muted(ui, p.display().to_string())),
+                        None => {
+                            ui.add(egui::Label::new(muted(ui, t("settings.ffmpeg_missing"))).wrap())
+                        }
+                    };
+                    ui.end_row();
+                    ui.label(t("download.save_to"));
+                    ui.horizontal(|ui| {
+                        ui.label(muted(ui, draft.download_folder().display().to_string()));
+                        if ui.small_button(t("download.change")).clicked() {
+                            out.push(Cmd::PickDownloadFolder);
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(t("download.format"));
+                    let label = |f: crate::ytdlp::Format| match f {
+                        crate::ytdlp::Format::Opus => t("download.format_opus"),
+                        crate::ytdlp::Format::M4a => t("download.format_m4a"),
+                        crate::ytdlp::Format::Mp3 => t("download.format_mp3"),
+                    };
+                    egui::ComboBox::from_id_salt("dl-default-format")
+                        .selected_text(label(draft.download_format))
+                        .width(260.0)
+                        .show_ui(ui, |ui| {
+                            for f in [
+                                crate::ytdlp::Format::Opus,
+                                crate::ytdlp::Format::M4a,
+                                crate::ytdlp::Format::Mp3,
+                            ] {
+                                ui.selectable_value(&mut draft.download_format, f, label(f));
+                            }
+                        });
+                    ui.end_row();
+                    ui.label(t("settings.proxy"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut draft.proxy)
+                            .hint_text(super::placeholder(ui, t("settings.proxy_placeholder")))
+                            .desired_width(260.0),
+                    );
+                    ui.end_row();
+                });
+            hint(ui, &t("settings.proxy_hint"));
+            hint(ui, &t("settings.downloads_hint"));
 
             heading(ui, &t("settings.media_keys"));
             ui.label(if core.media_available {

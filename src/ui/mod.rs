@@ -4,6 +4,7 @@
 
 pub mod albums;
 pub mod dialogs;
+pub mod download;
 pub mod header;
 pub mod icons;
 pub mod info;
@@ -21,6 +22,9 @@ use crate::covers::CoverCache;
 use crate::i18n::{t, tf, tn};
 use crate::library::Track;
 use crate::theme::Palette;
+
+pub const SIDEBAR_MIN: f32 = 180.0;
+pub const SIDEBAR_MAX: f32 = 420.0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum View {
@@ -122,6 +126,16 @@ pub enum Cmd {
     ClearQueue,
     RunPluginCommand(usize),
     ApplySettings(Box<crate::settings::Settings>),
+    SetSidebarWidth(f32),
+    OpenDownload(String),
+    FetchVideo(String),
+    StartDownload(Box<crate::ytdlp::Request>),
+    CancelDownload,
+    InstallYtDlp,
+    UpdateYtDlp,
+    PickYtDlp,
+    PickDownloadFolder,
+    ClearDownload,
     OpenDataFolder,
 }
 
@@ -129,6 +143,7 @@ pub type SortedCache = (u64, View, (SortBy, bool), String, Vec<i64>);
 
 pub enum Dialog {
     Edit(dialogs::EditDialog),
+    Download(Box<download::DownloadForm>),
     Name(dialogs::NameDialog),
     Confirm {
         text: String,
@@ -206,6 +221,12 @@ pub fn palette(ui: &Ui) -> Palette {
 pub fn palette_ctx(ctx: &egui::Context) -> Palette {
     ctx.data(|d| d.get_temp::<Palette>(Id::NULL.with("palette")))
         .unwrap_or_default()
+}
+
+/// Placeholder text for empty text boxes. Dimmed explicitly, because the
+/// theme's text colour would otherwise make it look like a real value.
+pub fn placeholder(ui: &Ui, text: impl Into<String>) -> RichText {
+    RichText::new(text).color(palette(ui).text_muted.gamma_multiply(0.75))
 }
 
 pub fn strong(text: impl Into<String>) -> RichText {
@@ -665,9 +686,12 @@ pub fn draw(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
         )
         .show(ctx, |ui| header::show(ui, core, st, out));
 
-    egui::SidePanel::left("sidebar")
-        .exact_width(228.0)
-        .resizable(false)
+    // Drag the sidebar's right edge to resize it; the width is remembered.
+    let side = egui::SidePanel::left("sidebar")
+        .default_width(core.settings.sidebar_width)
+        .width_range(SIDEBAR_MIN..=SIDEBAR_MAX)
+        .resizable(true)
+        .show_separator_line(false)
         .frame(
             egui::Frame::new()
                 .fill(pal.sidebar)
@@ -679,6 +703,11 @@ pub fn draw(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                 }),
         )
         .show(ctx, |ui| sidebar::show(ui, core, st, out));
+    let width = side.response.rect.width();
+    let dragging = ctx.input(|i| i.pointer.any_down());
+    if !dragging && (width - core.settings.sidebar_width).abs() > 1.0 {
+        out.push(Cmd::SetSidebarWidth(width));
+    }
 
     egui::CentralPanel::default()
         .frame(
@@ -733,7 +762,9 @@ fn show_toasts(ctx: &egui::Context, st: &mut UiState) {
                         .inner_margin(egui::Margin::symmetric(14, 10))
                         .show(ui, |ui| {
                             ui.set_max_width(360.0);
-                            ui.label(text);
+                            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                                ui.add(egui::Label::new(text).wrap());
+                            });
                         });
                     ui.add_space(6.0);
                 }

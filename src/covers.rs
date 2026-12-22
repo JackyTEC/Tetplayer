@@ -32,6 +32,37 @@ pub fn cover_url(key: &str) -> String {
     format!("file://{}", cover_path(key).display())
 }
 
+/// The square part of a video thumbnail. Thumbnails are 16:9, sometimes
+/// letterboxed into 4:3; the middle square of the picture is kept.
+pub fn square_region(w: u32, h: u32) -> (u32, u32, u32) {
+    if w == 0 || h == 0 || (w as f32 / h as f32 - 1.0).abs() <= 0.05 {
+        return (0, 0, w.min(h));
+    }
+    let side = h.min(w * 9 / 16).min(w).max(1);
+    ((w - side) / 2, (h - side) / 2, side)
+}
+
+fn crop_square(img: image::DynamicImage) -> image::DynamicImage {
+    let (x, y, side) = square_region(img.width(), img.height());
+    img.crop_imm(x, y, side, side)
+}
+
+/// JPEG bytes for embedding in a music file: optionally cropped square,
+/// at most `max` pixels on a side.
+pub fn prepare_embed(bytes: &[u8], square: bool, max: u32) -> Option<Vec<u8>> {
+    let mut img = image::load_from_memory(bytes).ok()?;
+    if square {
+        img = crop_square(img);
+    }
+    if img.width() > max || img.height() > max {
+        img = img.resize(max, max, image::imageops::FilterType::Lanczos3);
+    }
+    let mut out = Vec::new();
+    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90);
+    img.to_rgb8().write_with_encoder(enc).ok()?;
+    Some(out)
+}
+
 /// Decodes, optionally crops to a centred square, downsizes and stores an
 /// image. Returns its cache key.
 pub fn store(bytes: &[u8], square: bool) -> Option<String> {
@@ -41,13 +72,8 @@ pub fn store(bytes: &[u8], square: bool) -> Option<String> {
         return Some(key);
     }
     let mut img = image::load_from_memory(bytes).ok()?;
-    let (w, h) = (img.width(), img.height());
-    if square && w > 0 && h > 0 && (w as f32 / h as f32 - 1.0).abs() > 0.05 {
-        // Video thumbnails are 16:9, sometimes letterboxed into 4:3.
-        let side = h.min(w * 9 / 16).min(w).max(1);
-        let x = (w - side.min(w)) / 2;
-        let y = (h - side.min(h)) / 2;
-        img = img.crop_imm(x, y, side, side);
+    if square {
+        img = crop_square(img);
     }
     if img.width() > STORE_SIZE || img.height() > STORE_SIZE {
         img = img.resize(
