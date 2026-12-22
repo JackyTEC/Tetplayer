@@ -27,6 +27,7 @@ fonts are memory-mapped instead of loaded.
   them (this can be turned off in Settings). Play counts, likes and
   playlists are personal and stay in Tetplayer.
 - Resizable sidebar; drag its right edge.
+- Light and dark themes, and any highlight colour (Settings → Appearance).
 
 **Playback**
 - MP3, FLAC, AAC/M4A, ALAC, Ogg Vorbis, Opus (including YouTube `.webm`
@@ -98,10 +99,16 @@ respect `HTTPS_PROXY` if you use a proxy.
 
 Paste a YouTube link anywhere in the app (Ctrl+V), or choose *Import* →
 *Download from a link*. Tetplayer asks [yt-dlp](https://github.com/yt-dlp/yt-dlp)
-for the video's details and shows what it found: title, artist, album, year,
-track number, genre, description, channel and link, each with a note on where
-it came from. Tick what you want, change anything, pick how the thumbnail
-becomes the cover (square crop, whole picture, or none) and download.
+for the video's details and shows what it found: title, artist (the channel
+name, or YouTube Music's artist), album, year, track number, genre,
+description, channel and link. Hover a field's name to see where its value
+came from. If the link was opened from a playlist, such as a YouTube Music
+album, the playlist's name and channel become the album and album artist, and
+the video's place in it becomes the track number.
+
+The cover starts as the video thumbnail, or use any picture of your own.
+Drag the square to choose what part is used and drag its corners to resize
+it, or keep the whole picture.
 
 Everything you chose is written into the file itself: standard tags, the
 front cover, and the video link and channel (as `PURL` and `UPLOADER`, the
@@ -113,7 +120,8 @@ details go with it.
   (Settings → Downloads). You can also point it at your own copy.
 - With [ffmpeg](https://ffmpeg.org) installed, downloads can be Opus (the
   stream YouTube sends at its best quality) or MP3. Without ffmpeg, the M4A
-  stream is saved unchanged. On Windows: `winget install Gyan.FFmpeg`.
+  stream is saved unchanged. On Windows, Tetplayer can download ffmpeg for
+  you; on Linux, install it with your package manager.
 - A proxy for downloads and lookups can be set in Settings.
 
 Only download things you have the right to keep.

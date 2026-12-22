@@ -135,6 +135,8 @@ pub enum Cmd {
     UpdateYtDlp,
     PickYtDlp,
     PickDownloadFolder,
+    PickDownloadCover,
+    InstallFfmpeg,
     ClearDownload,
     OpenDataFolder,
 }
@@ -222,6 +224,14 @@ pub fn palette_ctx(ctx: &egui::Context) -> Palette {
     ctx.data(|d| d.get_temp::<Palette>(Id::NULL.with("palette")))
         .unwrap_or_default()
 }
+
+/// Inner padding for text boxes; egui's default is cramped.
+pub const FIELD_MARGIN: egui::Margin = egui::Margin {
+    left: 9,
+    right: 9,
+    top: 6,
+    bottom: 6,
+};
 
 /// Placeholder text for empty text boxes. Dimmed explicitly, because the
 /// theme's text colour would otherwise make it look like a real value.

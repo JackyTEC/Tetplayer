@@ -53,8 +53,9 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
     let stroke = Stroke::new((w / 11.0).max(1.4), color);
     match icon {
         Icon::Play => {
+            // Centroid on the middle of the box, so it sits centred in circles.
             painter.add(Shape::convex_polygon(
-                vec![p(r, 0.26, 0.14), p(r, 0.86, 0.5), p(r, 0.26, 0.86)],
+                vec![p(r, 0.3, 0.14), p(r, 0.9, 0.5), p(r, 0.3, 0.86)],
                 color,
                 Stroke::NONE,
             ));
@@ -302,11 +303,6 @@ pub fn round_button(ui: &mut Ui, icon: Icon, size: f32, tooltip: &str) -> Respon
     let fill = if resp.hovered() { pal.accent } else { pal.text };
     ui.painter().circle_filled(rect.center(), size / 2.0, fill);
     let inner = rect.shrink(size * 0.3);
-    let inner = if icon == Icon::Play {
-        inner.translate(vec2(size * 0.03, 0.0))
-    } else {
-        inner
-    };
     paint(ui.painter(), inner, icon, pal.background);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(tooltip)

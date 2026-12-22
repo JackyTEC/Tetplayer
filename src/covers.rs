@@ -47,6 +47,29 @@ fn crop_square(img: image::DynamicImage) -> image::DynamicImage {
     img.crop_imm(x, y, side, side)
 }
 
+/// JPEG bytes for embedding: the square `(x, y, side)` in image pixels, or
+/// the whole image when `region` is None. At most `max` pixels on a side.
+pub fn prepare_embed_region(
+    bytes: &[u8],
+    region: Option<(u32, u32, u32)>,
+    max: u32,
+) -> Option<Vec<u8>> {
+    let mut img = image::load_from_memory(bytes).ok()?;
+    if let Some((x, y, side)) = region {
+        let x = x.min(img.width().saturating_sub(1));
+        let y = y.min(img.height().saturating_sub(1));
+        let side = side.min(img.width() - x).min(img.height() - y).max(1);
+        img = img.crop_imm(x, y, side, side);
+    }
+    if img.width() > max || img.height() > max {
+        img = img.resize(max, max, image::imageops::FilterType::Lanczos3);
+    }
+    let mut out = Vec::new();
+    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90);
+    img.to_rgb8().write_with_encoder(enc).ok()?;
+    Some(out)
+}
+
 /// JPEG bytes for embedding in a music file: optionally cropped square,
 /// at most `max` pixels on a side.
 pub fn prepare_embed(bytes: &[u8], square: bool, max: u32) -> Option<Vec<u8>> {

@@ -45,6 +45,7 @@ enum Picked {
     Import(Vec<PathBuf>),
     Cover(Vec<i64>, PathBuf),
     YtDlp(PathBuf),
+    DownloadCover(PathBuf),
     DownloadFolder(PathBuf),
 }
 
@@ -105,7 +106,7 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         let settings = Settings::load();
         crate::i18n::init(&settings.language);
-        let palette = crate::theme::load(&settings.theme).palette();
+        let palette = crate::theme::palette_for(&settings.theme, &settings.accent);
         crate::theme::apply(&ctx, &palette);
         ui::set_palette(&ctx, palette);
 
@@ -755,6 +756,18 @@ impl App {
                         None => self.ui.toast(t("cover.unreadable")),
                     }
                 }
+                Picked::DownloadCover(path) => {
+                    let ok = match (std::fs::read(&path), &mut self.ui.dialog) {
+                        (Ok(bytes), Some(Dialog::Download(f))) => {
+                            f.set_picture(&self.ctx, bytes, false)
+                        }
+                        (Ok(_), _) => true,
+                        (Err(_), _) => false,
+                    };
+                    if !ok {
+                        self.ui.toast(t("cover.unreadable"));
+                    }
+                }
                 Picked::YtDlp(path) => {
                     self.core.settings.ytdlp_path = path.to_string_lossy().into_owned();
                     self.settings_dirty = Some(Instant::now());
@@ -785,6 +798,10 @@ impl App {
                 "folder" => dlg.pick_folder().map(|f| Picked::Import(vec![f])),
                 "dlfolder" => dlg.pick_folder().map(Picked::DownloadFolder),
                 "ytdlp" => dlg.pick_file().map(Picked::YtDlp),
+                "dlcover" => dlg
+                    .add_filter(t("import.filter_images"), &["jpg", "jpeg", "png", "webp"])
+                    .pick_file()
+                    .map(Picked::DownloadCover),
                 _ => dlg
                     .add_filter(t("import.filter_images"), &["jpg", "jpeg", "png", "webp"])
                     .pick_file()
@@ -1272,7 +1289,9 @@ impl App {
                 let tx = self.dl_tx.clone();
                 let rp = repainter(&self.ctx);
                 std::thread::spawn(move || {
-                    let r = crate::ytdlp::install().and_then(|p| crate::ytdlp::version(&p));
+                    let r = crate::ytdlp::install()
+                        .and_then(|p| crate::ytdlp::version(&p))
+                        .map(|v| format!("yt-dlp {v}"));
                     let _ = tx.send(crate::ytdlp::Msg::Tool(r));
                     rp();
                 });
@@ -1285,12 +1304,24 @@ impl App {
                 let tx = self.dl_tx.clone();
                 let rp = repainter(&self.ctx);
                 std::thread::spawn(move || {
-                    let _ = tx.send(crate::ytdlp::Msg::Tool(crate::ytdlp::update(&path)));
+                    let _ = tx.send(crate::ytdlp::Msg::Tool(
+                        crate::ytdlp::update(&path).map(|v| format!("yt-dlp {v}")),
+                    ));
                     rp();
                 });
             }
             Cmd::PickYtDlp => self.pick("ytdlp", Vec::new()),
             Cmd::PickDownloadFolder => self.pick("dlfolder", Vec::new()),
+            Cmd::PickDownloadCover => self.pick("dlcover", Vec::new()),
+            Cmd::InstallFfmpeg => {
+                self.core.tool_busy = Some(t("download.installing_ffmpeg"));
+                let tx = self.dl_tx.clone();
+                let rp = repainter(&self.ctx);
+                std::thread::spawn(move || {
+                    let _ = tx.send(crate::ytdlp::Msg::Tool(crate::ytdlp::install_ffmpeg()));
+                    rp();
+                });
+            }
         }
     }
 
@@ -1350,11 +1381,10 @@ impl App {
                     self.core.tool_busy = None;
                     match r {
                         Ok(v) => {
-                            self.ui
-                                .toast(tf("settings.ytdlp_ready", &[("version", &v)]));
+                            self.ui.toast(tf("settings.tool_ready", &[("name", &v)]));
                             self.refresh_tools();
                         }
-                        Err(e) => self.ui.toast(tf("settings.ytdlp_failed", &[("error", &e)])),
+                        Err(e) => self.ui.toast(tf("settings.tool_failed", &[("error", &e)])),
                     }
                 }
                 Msg::Version(v) => self.core.ytdlp_version = v,
@@ -1448,8 +1478,8 @@ impl App {
             crate::i18n::init(&s.language);
             self.core.lib.rebuild();
         }
-        if old.theme != s.theme {
-            let p = crate::theme::load(&s.theme).palette();
+        if old.theme != s.theme || old.accent != s.accent {
+            let p = crate::theme::palette_for(&s.theme, &s.accent);
             crate::theme::apply(&self.ctx, &p);
             ui::set_palette(&self.ctx, p);
         }

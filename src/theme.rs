@@ -136,6 +136,49 @@ impl Theme {
     }
 }
 
+fn luminance(c: Color32) -> f32 {
+    let lin = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+}
+
+/// The theme's colours with the highlight colour from Settings, if any.
+/// Text on the highlight switches between near-black and white for contrast,
+/// and the selection tint is mixed from the highlight.
+pub fn palette_for(stem: &str, accent: &str) -> Palette {
+    let mut p = load(stem).palette();
+    if let Some(c) = parse_color(accent) {
+        p.accent = c;
+        p.accent_text = if luminance(c) > 0.36 {
+            Color32::from_rgb(0x14, 0x14, 0x15)
+        } else {
+            Color32::WHITE
+        };
+        p.selection = mix(p.background, c, if p.dark { 0.22 } else { 0.16 });
+    }
+    p
+}
+
+pub fn to_hex(c: Color32) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+}
+
+/// Highlight colours offered in Settings, besides the colour picker.
+pub const ACCENT_PRESETS: &[&str] = &[
+    "#f0545c", "#f0803c", "#e3b341", "#3fb67a", "#2fb0a6", "#4c8df6", "#8f6cf0", "#e35d9f",
+];
+
 /// Theme files found in the `themes` folders: (file stem, display name).
 pub fn available() -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
@@ -191,8 +234,11 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     };
 
     let r = CornerRadius::same(p.radius);
+    // Small widgets (checkboxes) would turn into circles at the full radius.
+    let small = CornerRadius::same(p.radius.min(4));
     v.panel_fill = p.background;
-    v.window_fill = p.surface;
+    // Darker than buttons and fields, so they stand out inside dialogs.
+    v.window_fill = p.sidebar;
     // Text fields: page colour, so they stand out inside dialogs.
     v.extreme_bg_color = p.background;
     v.faint_bg_color = p.surface;
@@ -234,25 +280,25 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     w.inactive.weak_bg_fill = p.surface;
     w.inactive.bg_stroke = Stroke::NONE;
     w.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
-    w.inactive.corner_radius = r;
+    w.inactive.corner_radius = small;
 
     w.hovered.bg_fill = p.surface_hover;
     w.hovered.weak_bg_fill = p.surface_hover;
     w.hovered.bg_stroke = Stroke::NONE;
     w.hovered.fg_stroke = Stroke::new(1.0_f32, p.text);
-    w.hovered.corner_radius = r;
+    w.hovered.corner_radius = small;
     w.hovered.expansion = 0.0;
 
     w.active.bg_fill = p.selection;
     w.active.weak_bg_fill = p.selection;
     w.active.bg_stroke = Stroke::NONE;
     w.active.fg_stroke = Stroke::new(1.0_f32, p.text);
-    w.active.corner_radius = r;
+    w.active.corner_radius = small;
     w.active.expansion = 0.0;
 
     w.open.bg_fill = p.surface_hover;
     w.open.weak_bg_fill = p.surface_hover;
-    w.open.corner_radius = r;
+    w.open.corner_radius = small;
 
     style.visuals = v;
     style.text_styles = [

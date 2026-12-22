@@ -55,6 +55,8 @@ pub struct Settings {
     /// Proxy for downloads and lookups, e.g. "http://127.0.0.1:7890".
     pub proxy: String,
     pub sidebar_width: f32,
+    /// Highlight colour as "#rrggbb"; empty uses the theme's own.
+    pub accent: String,
 }
 
 impl Default for Settings {
@@ -81,6 +83,7 @@ impl Default for Settings {
             ytdlp_path: String::new(),
             proxy: String::new(),
             sidebar_width: 228.0,
+            accent: String::new(),
         }
     }
 }

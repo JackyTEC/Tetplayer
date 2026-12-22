@@ -54,10 +54,10 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
         .fill(pal.surface)
         .corner_radius(CornerRadius::same(pal.radius))
         .inner_margin(egui::Margin {
-            left: 8,
-            right: 8,
-            top: 4,
-            bottom: 4,
+            left: 10,
+            right: 10,
+            top: 6,
+            bottom: 6,
         })
         .show(ui, |ui| {
             ui.horizontal(|ui| {

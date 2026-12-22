@@ -66,6 +66,51 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                             }
                         });
                     ui.end_row();
+                    ui.label(t("settings.accent"));
+                    ui.horizontal_wrapped(|ui| {
+                        let pal = palette(ui);
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        for hex in crate::theme::ACCENT_PRESETS {
+                            let Some(c) = crate::theme::parse_color(hex) else {
+                                continue;
+                            };
+                            let (r, resp) = ui
+                                .allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+                            ui.painter().circle_filled(r.center(), 10.0, c);
+                            if draft.accent.eq_ignore_ascii_case(hex)
+                                || (draft.accent.is_empty() && pal.accent == c)
+                            {
+                                ui.painter().circle_stroke(
+                                    r.center(),
+                                    10.5,
+                                    egui::Stroke::new(2.0_f32, pal.text),
+                                );
+                            }
+                            if resp
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text(*hex)
+                                .clicked()
+                            {
+                                draft.accent = hex.to_string();
+                            }
+                        }
+                        ui.add_space(6.0);
+                        let mut rgb = [pal.accent.r(), pal.accent.g(), pal.accent.b()];
+                        if egui::color_picker::color_edit_button_srgb(ui, &mut rgb)
+                            .on_hover_text(t("settings.accent_custom"))
+                            .changed()
+                        {
+                            draft.accent = crate::theme::to_hex(egui::Color32::from_rgb(
+                                rgb[0], rgb[1], rgb[2],
+                            ));
+                        }
+                        if !draft.accent.is_empty()
+                            && ui.small_button(t("settings.accent_reset")).clicked()
+                        {
+                            draft.accent.clear();
+                        }
+                    });
+                    ui.end_row();
                     ui.label(t("settings.album_size"));
                     ui.add(
                         egui::Slider::new(&mut draft.album_tile, 120.0..=240.0).show_value(false),
@@ -192,12 +237,29 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                     });
                     ui.end_row();
                     ui.label("ffmpeg");
-                    match &core.tools.ffmpeg {
-                        Some(p) => ui.label(muted(ui, p.display().to_string())),
-                        None => {
-                            ui.add(egui::Label::new(muted(ui, t("settings.ffmpeg_missing"))).wrap())
+                    ui.horizontal_wrapped(|ui| match &core.tools.ffmpeg {
+                        Some(p) => {
+                            ui.label(muted(ui, p.display().to_string()));
                         }
-                    };
+                        None if cfg!(windows) => {
+                            ui.label(muted(ui, t("settings.ytdlp_missing")));
+                            let busy = core.tool_busy.is_some();
+                            if ui
+                                .add_enabled_ui(!busy, |ui| {
+                                    secondary_button(ui, None, &t("download.install_ffmpeg"))
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                out.push(Cmd::InstallFfmpeg);
+                            }
+                        }
+                        None => {
+                            ui.add(
+                                egui::Label::new(muted(ui, t("settings.ffmpeg_missing"))).wrap(),
+                            );
+                        }
+                    });
                     ui.end_row();
                     ui.label(t("download.save_to"));
                     ui.horizontal(|ui| {
@@ -229,6 +291,7 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                     ui.label(t("settings.proxy"));
                     ui.add(
                         egui::TextEdit::singleline(&mut draft.proxy)
+                            .margin(super::FIELD_MARGIN)
                             .hint_text(super::placeholder(ui, t("settings.proxy_placeholder")))
                             .desired_width(260.0),
                     );

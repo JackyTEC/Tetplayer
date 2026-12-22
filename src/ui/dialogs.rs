@@ -143,6 +143,7 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                                 };
                                 ui.add(
                                     egui::TextEdit::singleline(text)
+                                        .margin(super::FIELD_MARGIN)
                                         .hint_text(super::placeholder(ui, hint))
                                         .desired_width(300.0),
                                 );
@@ -209,7 +210,11 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     ui.label(label);
-                    let r = ui.add(egui::TextEdit::singleline(&mut d.text).desired_width(340.0));
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut d.text)
+                            .margin(super::FIELD_MARGIN)
+                            .desired_width(340.0),
+                    );
                     if d.focus {
                         r.request_focus();
                         d.focus = false;
@@ -226,7 +231,11 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                                 d.text2 = a;
                             }
                         }
-                        ui.add(egui::TextEdit::singleline(&mut d.text2).desired_width(340.0));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut d.text2)
+                                .margin(super::FIELD_MARGIN)
+                                .desired_width(340.0),
+                        );
                         ui.label(
                             muted(ui, tn("album.new_hint", ids.len() as u64))
                                 .text_style(egui::TextStyle::Small),
@@ -272,14 +281,15 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
             window(&t("download.title"))
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
-                .min_width(720.0)
-                .max_width(720.0)
+                .auto_sized()
+                .min_width(800.0)
+                .max_width(800.0)
                 .show(ctx, |ui| {
                     egui::ScrollArea::vertical()
                         .max_height(max_h)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
-                            ui.set_width(700.0);
+                            ui.set_width(780.0);
                             if !super::download::show(ui, core, &mut f, out) {
                                 keep = false;
                             }

@@ -136,7 +136,7 @@ pub fn album_grid(
                                     );
                                     icons::paint(
                                         ui.painter(),
-                                        btn.shrink(10.0).translate(vec2(1.0, 0.0)),
+                                        btn.shrink(10.0),
                                         Icon::Play,
                                         pal.background,
                                     );

@@ -98,6 +98,12 @@ pub struct VideoInfo {
     pub description: String,
     pub duration_s: f64,
     pub thumbnail: Option<Vec<u8>>,
+    /// Set when the link was opened from a playlist (a YouTube Music album,
+    /// for example).
+    pub playlist_title: String,
+    pub playlist_channel: String,
+    /// 1-based position of this video in the playlist.
+    pub playlist_index: Option<u32>,
 }
 
 fn s(v: &serde_json::Value, k: &str) -> String {
@@ -180,6 +186,9 @@ pub fn parse_info(v: &serde_json::Value) -> VideoInfo {
         description: s(v, "description"),
         duration_s: v.get("duration").and_then(|x| x.as_f64()).unwrap_or(0.0),
         thumbnail: None,
+        playlist_title: String::new(),
+        playlist_channel: String::new(),
+        playlist_index: None,
     }
 }
 
@@ -191,6 +200,68 @@ fn last_error(stderr: &str) -> String {
         .or_else(|| stderr.lines().rev().find(|l| !l.trim().is_empty()))
         .map(|l| l.trim().trim_start_matches("ERROR:").trim().to_string())
         .unwrap_or_else(|| "yt-dlp stopped without saying why".into())
+}
+
+/// Playlist id from a link like `watch?v=...&list=...`. Auto-generated
+/// "mix" lists (ids starting with RD) are ignored; they are not albums.
+pub fn playlist_id(url: &str) -> Option<String> {
+    let i = url.find("list=")?;
+    let id: String = url[i + 5..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    (!id.is_empty() && !id.starts_with("RD")).then_some(id)
+}
+
+/// Fills in the playlist's name, its channel, and the video's position in it.
+fn add_playlist(ytdlp: &Path, list: &str, url: &str, info: &mut VideoInfo) -> Result<(), String> {
+    let list_url = if info.extractor.starts_with("youtube") {
+        format!("https://www.youtube.com/playlist?list={list}")
+    } else {
+        url.to_string()
+    };
+    let mut c = command(ytdlp);
+    c.args([
+        "--no-warnings",
+        "--encoding",
+        "utf-8",
+        "--flat-playlist",
+        "--yes-playlist",
+        "-J",
+    ]);
+    let proxy = crate::metadata::online::proxy();
+    if !proxy.is_empty() {
+        c.args(["--proxy", &proxy]);
+    }
+    c.arg("--").arg(&list_url);
+    let out = c.output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(last_error(&String::from_utf8_lossy(&out.stderr)));
+    }
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    let title = s(&v, "title");
+    // YouTube Music album playlists are titled "Album - <name>".
+    info.playlist_title = title
+        .strip_prefix("Album - ")
+        .unwrap_or(&title)
+        .trim()
+        .to_string();
+    let channel = {
+        let c = s(&v, "channel");
+        if c.is_empty() {
+            s(&v, "uploader")
+        } else {
+            c
+        }
+    };
+    info.playlist_channel = channel.trim_end_matches(" - Topic").trim().to_string();
+    if let Some(entries) = v.get("entries").and_then(|e| e.as_array()) {
+        info.playlist_index = entries
+            .iter()
+            .position(|e| e.get("id").and_then(|x| x.as_str()) == Some(info.id.as_str()))
+            .map(|i| i as u32 + 1);
+    }
+    Ok(())
 }
 
 /// Asks yt-dlp for the video's details (no download), then fetches the
@@ -212,6 +283,11 @@ pub fn fetch_info(tools: &Tools, url: &str) -> Result<VideoInfo, String> {
         return Err("playlist".into());
     }
     let mut info = parse_info(&v);
+    if let Some(list) = playlist_id(url) {
+        if let Err(e) = add_playlist(ytdlp, &list, url, &mut info) {
+            log::info!("No playlist details: {e}");
+        }
+    }
 
     // Thumbnail: the full-size JPEG for YouTube, otherwise what yt-dlp offers.
     let http = crate::metadata::online::Http::new();
@@ -456,6 +532,39 @@ pub fn cancel(slot: &ChildSlot) {
     }
 }
 
+/// Downloads ffmpeg (the build yt-dlp's authors publish for it) into the tools
+/// folder. Windows only; on Linux ffmpeg comes from the package manager.
+pub fn install_ffmpeg() -> Result<String, String> {
+    if !cfg!(windows) {
+        return Err("install ffmpeg with your package manager".into());
+    }
+    let url = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
+    let zip_path = tools_dir().join("ffmpeg-download.zip");
+    crate::metadata::online::Http::new().download_to(url, &zip_path)?;
+    let file = std::fs::File::open(&zip_path).map_err(|e| e.to_string())?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut found = 0;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        let name = entry.name().replace('\\', "/");
+        let Some(file_name) = name.rsplit('/').next() else {
+            continue;
+        };
+        if name.contains("/bin/") && matches!(file_name, "ffmpeg.exe" | "ffprobe.exe") {
+            let dest = tools_dir().join(file_name);
+            let mut out = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+            std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+            found += 1;
+        }
+    }
+    drop(archive);
+    let _ = std::fs::remove_file(&zip_path);
+    if found == 0 {
+        return Err("ffmpeg was not in the download".into());
+    }
+    Ok("ffmpeg".into())
+}
+
 /// Official standalone yt-dlp builds, so no Python is needed.
 fn release_asset() -> Option<&'static str> {
     if cfg!(windows) {
@@ -515,6 +624,19 @@ pub fn update(ytdlp: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playlists() {
+        assert_eq!(
+            playlist_id("https://www.youtube.com/watch?v=abc&list=OLAK5uy_x-1&index=3").as_deref(),
+            Some("OLAK5uy_x-1")
+        );
+        assert_eq!(
+            playlist_id("https://www.youtube.com/watch?v=abc&list=RDabc"),
+            None
+        );
+        assert_eq!(playlist_id("https://youtu.be/abc"), None);
+    }
 
     #[test]
     fn names() {
