@@ -1,0 +1,386 @@
+# Slopplayer interface text: English.
+#
+# How this file works:
+# - Each [section] groups related text. A key is looked up as "section.key".
+# - Words in {braces} are filled in by the app. Keep them as they are.
+# - Tables with "one" and "other" are counted text: "one" is used when the
+#   number is 1, "other" for everything else.
+# - To translate, copy this file to <language code>.toml (for example
+#   zh-CN.toml) and change the text on the right of each "=". Anything you
+#   leave out falls back to English.
+
+[meta]
+name = "English"
+
+[common]
+unknown_artist = "Unknown artist"
+various_artists = "Various artists"
+no_album = "No album"
+yes = "Yes"
+no = "No"
+save = "Save"
+cancel = "Cancel"
+create = "Create"
+
+[sidebar]
+search = "Search"
+library = "Library"
+recent = "Recently added"
+artists = "Artists"
+albums = "Albums"
+songs = "Songs"
+liked = "Liked songs"
+most_played = "Most played"
+playlists = "Playlists"
+new_playlist = "New playlist"
+no_playlists = "No playlists yet"
+plugins = "Plugins"
+import = "Import"
+settings = "Settings"
+
+[nav]
+back = "Back"
+
+[player]
+play = "Play"
+pause = "Pause"
+next = "Next"
+previous = "Previous"
+shuffle = "Shuffle"
+repeat_off = "Repeat is off"
+repeat_all = "Repeating all"
+repeat_one = "Repeating this song"
+volume = "Volume"
+mute = "Mute"
+unmute = "Unmute"
+queue = "Queue"
+nothing_playing = "Nothing playing"
+show_info = "Song details"
+error = "Could not play this file. {error}"
+
+[action]
+play = "Play"
+shuffle = "Shuffle"
+more = "More"
+
+[import]
+files = "Import files"
+folder = "Import a folder"
+drop_hint = "You can also drop files or folders onto this window."
+scanning = "Looking for music"
+importing = "Importing"
+cancel = "Stop importing"
+done = { one = "Imported 1 song", other = "Imported {count} songs" }
+nothing_new = "No new songs found"
+filter_audio = "Audio files"
+filter_images = "Images"
+
+[empty]
+library_title = "No music yet"
+library_body = "Import some files to start your library. Nothing is moved or copied; Slopplayer reads the files where they are."
+liked = "Songs you like show up here. Click the heart next to any song."
+most_played = "Play some music and your most played songs will show up here."
+
+[count]
+songs = { one = "1 song", other = "{count} songs" }
+albums = { one = "1 album", other = "{count} albums" }
+artists = { one = "1 artist", other = "{count} artists" }
+
+[time]
+minutes = { one = "1 minute", other = "{count} minutes" }
+hours = { one = "1 hour", other = "{count} hours" }
+just_now = "Just now"
+minutes_ago = { one = "1 minute ago", other = "{count} minutes ago" }
+hours_ago = { one = "1 hour ago", other = "{count} hours ago" }
+yesterday = "Yesterday"
+days_ago = { one = "1 day ago", other = "{count} days ago" }
+
+[sort]
+label = "Sort by"
+title = "Title"
+artist = "Artist"
+added = "Recently added"
+year = "Year"
+
+[column]
+title = "Title"
+artist = "Artist"
+album = "Album"
+format = "Format"
+plays = "Plays"
+added = "Added"
+time = "Time"
+
+[albums]
+loose = { one = "1 song has no album", other = "{count} songs have no album" }
+loose_title = "Songs without an album"
+
+[album]
+edit = "Edit album details"
+gone = "This album is no longer in your library."
+new_title = "New album"
+new_hint = { one = "1 song will be put in this album.", other = "{count} songs will be put in this album." }
+added = { one = "Put 1 song in {name}", other = "Put {count} songs in {name}" }
+
+[artist]
+albums = "Albums"
+other_songs = "Other songs"
+gone = "This artist is no longer in your library."
+
+[playlist]
+new_title = "New playlist"
+name = "Name"
+rename = "Rename playlist"
+delete = "Delete playlist"
+empty = "This playlist is empty. Right-click any song and choose Add to playlist."
+gone = "This playlist was deleted."
+added = { one = "Added 1 song to {name}", other = "Added {count} songs to {name}" }
+
+[menu]
+play = "Play"
+shuffle = "Shuffle"
+play_next = "Play next"
+add_to_queue = "Add to queue"
+add_to_playlist = "Add to playlist"
+new_playlist = "New playlist…"
+add_to_album = "Put in album"
+new_album = "New album…"
+remove_from_playlist = "Remove from playlist"
+move_up = "Move up"
+move_down = "Move down"
+like = "Like"
+unlike = "Remove like"
+info = "Song details"
+edit = "Edit details"
+edit_many = "Edit details of {count} songs"
+lookup = "Look up details online"
+set_cover = "Choose cover image…"
+show_file = "Show file"
+open_source = "Open original page"
+remove = { one = "Remove from library", other = "Remove {count} songs from library" }
+
+[confirm]
+title = "Are you sure?"
+remove = { one = "Remove this song from your library? The file stays on your disk.", other = "Remove {count} songs from your library? The files stay on your disk." }
+remove_ok = "Remove"
+remove_missing = "Remove every song whose file can no longer be found?"
+delete_playlist = "Delete the playlist {name}? The songs stay in your library."
+
+[queue]
+title = "Queue"
+now_playing = "Now playing"
+next_up = "Next in queue"
+next_from = "Next from {name}"
+clear = "Clear"
+remove = "Remove from queue"
+double_click = "Double-click to play from here"
+selection = "Selection"
+plugin = "Plugin"
+added = { one = "Added 1 song to the queue", other = "Added {count} songs to the queue" }
+added_next = { one = "1 song will play next", other = "{count} songs will play next" }
+
+[search]
+title = "Search"
+query = "Results for “{query}”"
+nothing = "Nothing in your library matches that."
+
+[edit]
+title = "Edit details"
+title_many = { one = "Edit 1 song", other = "Edit {count} songs" }
+mixed = "Several values"
+write_file = "Also save to the file's tags"
+write_file_hint = "Off: changes are kept in Slopplayer only. On: the music file itself is updated, so other players see the change too."
+write_failed = { one = "Could not write tags to 1 file", other = "Could not write tags to {count} files" }
+
+[field]
+title = "Title"
+artist = "Artist"
+album = "Album"
+album_artist = "Album artist"
+genre = "Genre"
+year = "Year"
+track_no = "Track number"
+disc_no = "Disc number"
+comment = "Comment"
+source_url = "Original link"
+source_uploader = "Uploaded by"
+cover = "Cover"
+
+[info]
+gone = "This song is no longer in your library."
+quality = "Sound quality"
+audio = "Audio"
+codec = "Codec"
+container = "Container"
+compression = "Compression"
+lossless = "Lossless"
+lossy = "Lossy"
+bitrate = "Bitrate"
+mp3_equiv = "about {kbps} kbps MP3"
+sample_rate = "Sample rate"
+bit_depth = "Bit depth"
+channels = "Channels"
+mono = "Mono"
+stereo = "Stereo"
+channels_n = { one = "1 channel", other = "{count} channels" }
+duration = "Length"
+replaygain = "ReplayGain"
+unknown = "Unknown"
+check = "Check audio"
+check_again = "Check again"
+checking = "Checking…"
+check_about = "Decodes the whole file to measure what is really in it. Takes a few seconds."
+check_failed = "The audio check failed: {error}"
+check_title = "Audio check"
+not_checked = "Not checked yet. Use Check audio to measure the frequency range, loudness and clipping."
+cutoff = "Frequency range"
+peak = "Peak level"
+rms = "Average level"
+crest = "Dynamic range"
+clipped = "Clipped samples"
+checked = "Checked"
+looking_up = "Looking up…"
+source = "Source"
+came_from = "Came from"
+link = "Link"
+uploader = "Uploaded by"
+lookup = "Online lookup"
+musicbrainz = "MusicBrainz"
+details = "Where the details came from"
+file = "File"
+location = "Location"
+size = "Size"
+modified = "Modified"
+tags = "Tag formats"
+no_tags = "None"
+added = "Added to library"
+listening = "Listening"
+plays = "Plays"
+skips = "Skips"
+last_played = "Last played"
+never = "Never"
+time_listened = "Time listened"
+liked = "Liked"
+recent_plays = "Recent plays"
+
+[quality.tier]
+hires = "Hi-Res Lossless"
+lossless = "Lossless"
+high = "High"
+standard = "Standard"
+low = "Low"
+unknown = "Unknown"
+
+[quality.tier_about]
+hires = "No data was thrown away, and the file has more detail than a CD (over 16-bit or over 48 kHz)."
+lossless = "CD quality. No data was thrown away when this file was made."
+high = "Compressed, but at a rate most people cannot tell apart from the original."
+standard = "Compressed. Fine for everyday listening; good headphones may reveal the difference."
+low = "Heavily compressed. Expect dull highs and some artefacts."
+unknown = "There is not enough information in the file to judge."
+
+[quality.cutoff]
+full = "full range"
+320 = "typical of 320 kbps or better"
+256 = "typical of 256 kbps"
+192 = "typical of 192 kbps"
+128 = "typical of 128 kbps"
+low = "below what a 128 kbps file keeps"
+
+[quality]
+no_flags = "The audio check found nothing unusual."
+
+[quality.flag]
+lossy_source = "This lossless file stops at a frequency typical of compressed audio. It was probably made from an MP3 or similar, so it sounds no better than that source."
+upconverted = "The bitrate is high, but the frequency range matches a much lower bitrate. The file was likely re-encoded from a lower quality copy."
+padded = "The file says it is more than 16-bit, but every sample fits in 16 bits. The extra depth is empty."
+mono = "Both channels are identical. This is mono audio stored as stereo."
+clipping = "Many samples hit the maximum level, which usually means audible distortion."
+loud = "Very little difference between loud and quiet parts. The master is heavily compressed."
+
+[origin]
+tags = "from the file's tags"
+filename = "guessed from the file name"
+ytdlp = "from the yt-dlp info file"
+musicbrainz = "from MusicBrainz"
+youtube = "from YouTube"
+user = "set by you"
+folder = "image in the same folder"
+coverart = "from Cover Art Archive"
+plugin = "from the {name} plugin"
+
+[source.kind]
+unknown = "Not known"
+youtube = "YouTube"
+youtube_music = "YouTube Music"
+soundcloud = "SoundCloud"
+bandcamp = "Bandcamp"
+spotify = "Spotify"
+apple_music = "Apple Music"
+deezer = "Deezer"
+tidal = "Tidal"
+bilibili = "Bilibili"
+niconico = "Niconico"
+vimeo = "Vimeo"
+archive = "Internet Archive"
+web = "A web page"
+
+[lookup]
+pending = { one = "Looking up 1 song", other = "Looking up {count} songs" }
+queued = { one = "Looking up 1 song", other = "Looking up {count} songs" }
+updated = "Updated details for {title}"
+nothing_new = "Nothing new found for {title}"
+failed = "Online lookup failed: {error}"
+disabled = "Online lookups are turned off in Settings."
+
+[lookup.state]
+not_tried = "Not tried"
+found = "Found a match"
+nothing = "No match found"
+failed = "Failed. Check your connection and try again."
+
+[cover]
+unreadable = "That image could not be read."
+
+[library]
+removed = { one = "Removed 1 song", other = "Removed {count} songs" }
+none_missing = "Every file is still where it was."
+
+[settings]
+title = "Settings"
+appearance = "Appearance"
+language = "Language"
+theme = "Theme"
+album_size = "Album cover size"
+cjk = "Chinese, Japanese and Korean text"
+cjk_auto = "Load a font when needed"
+cjk_always = "Always load a font"
+cjk_never = "Never load a font"
+locale_hint = "Interface text is read from the locales folder next to the app. Themes are in the themes folder. Edit them with any text editor."
+playback = "Playback"
+normalize = "Even out loudness between songs"
+normalize_hint = "Uses ReplayGain tags. Songs without them play unchanged."
+count_play = "Count a play after"
+count_play_hint = "How much of a song has to be heard before it counts as played. Capped at 4 minutes."
+online = "Online details"
+online_lookup = "Look up missing details online"
+online_hint = "Sends the song title, artist and album to MusicBrainz, and video links to YouTube. Nothing else leaves your computer."
+lookup_on_import = "Look up new songs right after importing"
+fetch_covers = "Download missing cover art"
+lookup_all = "Look up all songs with missing details"
+library = "Library"
+rescan = "Read all files again"
+remove_missing = "Remove missing files"
+open_data = "Open data folder"
+files_untouched = "Your music files are never moved, renamed or changed unless you choose to save edits to them. The library, settings and cover cache live here:"
+media_keys = "Media keys"
+media_on = "Connected. Media keys, headset buttons and the system media panel control Slopplayer."
+media_off = "Not available on this system."
+plugins = "Plugins"
+no_plugins = "No plugins installed. Put plugin folders in the plugins folder next to the app."
+plugins_hint = "Turning a plugin on or off takes effect after a restart."
+plugin_log = "Show plugin log"
+plugin_log_empty = "Nothing logged yet."
+restart_plugins = "Restart Slopplayer to apply plugin changes."
+about = "About"
+about_body = "Free and open source under the MIT licence."

@@ -1,0 +1,216 @@
+use eframe::egui::{self, RichText, Ui};
+
+use super::{muted, palette, secondary_button, strong, title, Cmd, Dialog, UiState};
+use crate::app::Core;
+use crate::i18n::{t, tn};
+use crate::settings::CjkFont;
+
+fn heading(ui: &mut Ui, text: &str) {
+    ui.add_space(26.0);
+    ui.label(strong(text).size(palette(ui).heading_size - 2.0));
+    ui.add_space(8.0);
+}
+
+fn hint(ui: &mut Ui, text: &str) {
+    ui.add(egui::Label::new(muted(ui, text).text_style(egui::TextStyle::Small)).wrap());
+    ui.add_space(4.0);
+}
+
+pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
+    let mut draft = st
+        .settings_draft
+        .take()
+        .unwrap_or_else(|| core.settings.clone());
+    let before = format!("{:?}", draft);
+
+    ui.label(title(t("settings.title")));
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.set_max_width(720.0);
+
+            heading(ui, &t("settings.appearance"));
+            egui::Grid::new("appearance")
+                .num_columns(2)
+                .spacing([24.0, 10.0])
+                .show(ui, |ui| {
+                    ui.label(t("settings.language"));
+                    let langs = crate::i18n::available();
+                    let current = langs
+                        .iter()
+                        .find(|(c, _)| *c == draft.language)
+                        .map(|x| x.1.clone())
+                        .unwrap_or(draft.language.clone());
+                    egui::ComboBox::from_id_salt("lang")
+                        .selected_text(current)
+                        .width(220.0)
+                        .show_ui(ui, |ui| {
+                            for (code, name) in &langs {
+                                ui.selectable_value(&mut draft.language, code.clone(), name);
+                            }
+                        });
+                    ui.end_row();
+                    ui.label(t("settings.theme"));
+                    let themes = crate::theme::available();
+                    let current = themes
+                        .iter()
+                        .find(|(c, _)| *c == draft.theme)
+                        .map(|x| x.1.clone())
+                        .unwrap_or(draft.theme.clone());
+                    egui::ComboBox::from_id_salt("theme")
+                        .selected_text(current)
+                        .width(220.0)
+                        .show_ui(ui, |ui| {
+                            for (stem, name) in &themes {
+                                ui.selectable_value(&mut draft.theme, stem.clone(), name);
+                            }
+                        });
+                    ui.end_row();
+                    ui.label(t("settings.album_size"));
+                    ui.add(
+                        egui::Slider::new(&mut draft.album_tile, 120.0..=240.0).show_value(false),
+                    );
+                    ui.end_row();
+                    ui.label(t("settings.cjk"));
+                    egui::ComboBox::from_id_salt("cjk")
+                        .selected_text(match draft.cjk_font {
+                            CjkFont::Auto => t("settings.cjk_auto"),
+                            CjkFont::Always => t("settings.cjk_always"),
+                            CjkFont::Never => t("settings.cjk_never"),
+                        })
+                        .width(220.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut draft.cjk_font,
+                                CjkFont::Auto,
+                                t("settings.cjk_auto"),
+                            );
+                            ui.selectable_value(
+                                &mut draft.cjk_font,
+                                CjkFont::Always,
+                                t("settings.cjk_always"),
+                            );
+                            ui.selectable_value(
+                                &mut draft.cjk_font,
+                                CjkFont::Never,
+                                t("settings.cjk_never"),
+                            );
+                        });
+                    ui.end_row();
+                });
+            hint(ui, &t("settings.locale_hint"));
+
+            heading(ui, &t("settings.playback"));
+            ui.checkbox(&mut draft.normalize, t("settings.normalize"));
+            hint(ui, &t("settings.normalize_hint"));
+            ui.horizontal(|ui| {
+                ui.label(t("settings.count_play"));
+                ui.add(
+                    egui::Slider::new(&mut draft.count_play_after, 0.1..=1.0)
+                        .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
+                );
+            });
+            hint(ui, &t("settings.count_play_hint"));
+
+            heading(ui, &t("settings.online"));
+            ui.checkbox(&mut draft.online_lookup, t("settings.online_lookup"));
+            hint(ui, &t("settings.online_hint"));
+            ui.add_enabled_ui(draft.online_lookup, |ui| {
+                ui.checkbox(&mut draft.lookup_on_import, t("settings.lookup_on_import"));
+                ui.checkbox(&mut draft.fetch_covers, t("settings.fetch_covers"));
+                ui.add_space(6.0);
+                if secondary_button(ui, None, &t("settings.lookup_all")).clicked() {
+                    out.push(Cmd::LookupAllMissing);
+                }
+            });
+
+            heading(ui, &t("settings.library"));
+            ui.label(tn("count.songs", core.lib.tracks.len() as u64));
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if secondary_button(ui, None, &t("settings.rescan")).clicked() {
+                    out.push(Cmd::Rescan);
+                }
+                if secondary_button(ui, None, &t("settings.remove_missing")).clicked() {
+                    st.dialog = Some(Dialog::Confirm {
+                        text: t("confirm.remove_missing"),
+                        ok_label: t("confirm.remove_ok"),
+                        cmd: Cmd::RemoveMissing,
+                    });
+                }
+                if secondary_button(ui, None, &t("settings.open_data")).clicked() {
+                    out.push(Cmd::OpenDataFolder);
+                }
+            });
+            hint(ui, &t("settings.files_untouched"));
+            ui.label(muted(ui, crate::paths::data_dir().display().to_string()).monospace());
+
+            heading(ui, &t("settings.media_keys"));
+            ui.label(if core.media_available {
+                t("settings.media_on")
+            } else {
+                t("settings.media_off")
+            });
+
+            heading(ui, &t("settings.plugins"));
+            if core.plugins.is_empty() {
+                hint(ui, &t("settings.no_plugins"));
+            }
+            for p in &core.plugins {
+                ui.horizontal(|ui| {
+                    let mut on = !draft.disabled_plugins.contains(&p.0);
+                    if ui.checkbox(&mut on, RichText::new(&p.1).strong()).changed() {
+                        if on {
+                            draft.disabled_plugins.retain(|x| x != &p.0);
+                        } else {
+                            draft.disabled_plugins.push(p.0.clone());
+                        }
+                    }
+                    ui.label(muted(ui, &p.2));
+                });
+                if !p.3.is_empty() {
+                    ui.add(egui::Label::new(muted(ui, &p.3)).wrap());
+                }
+                if let Some(e) = &p.4 {
+                    ui.label(RichText::new(e).color(palette(ui).danger));
+                }
+                ui.add_space(6.0);
+            }
+            hint(ui, &t("settings.plugins_hint"));
+            ui.checkbox(&mut st.show_plugin_log, t("settings.plugin_log"));
+            if st.show_plugin_log {
+                egui::Frame::new()
+                    .fill(palette(ui).surface)
+                    .inner_margin(egui::Margin::same(10))
+                    .corner_radius(egui::CornerRadius::same(palette(ui).radius))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .max_height(220.0)
+                            .stick_to_bottom(true)
+                            .show(ui, |ui| {
+                                if core.plugin_log.is_empty() {
+                                    ui.label(muted(ui, t("settings.plugin_log_empty")));
+                                }
+                                for line in &core.plugin_log {
+                                    ui.label(RichText::new(line).monospace());
+                                }
+                            });
+                    });
+            }
+
+            heading(ui, &t("settings.about"));
+            ui.label(format!("Slopplayer {}", env!("CARGO_PKG_VERSION")));
+            if ui.link(crate::APP_URL).clicked() {
+                out.push(Cmd::OpenUrl(crate::APP_URL.to_string()));
+            }
+            hint(ui, &t("settings.about_body"));
+            ui.add_space(30.0);
+        });
+
+    if format!("{:?}", draft) != before {
+        out.push(Cmd::ApplySettings(Box::new(draft)));
+    } else {
+        st.settings_draft = None;
+    }
+}

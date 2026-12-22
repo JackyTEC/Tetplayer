@@ -1,0 +1,29 @@
+# Slopplayer theme. Colours are "#RRGGBB" (or "#RRGGBBAA").
+# Copy this file under a new name to make your own theme; it will show up in
+# Settings. Any key you leave out uses the value from this file.
+
+name = "Dark"
+dark = true
+
+background    = "#141415"
+sidebar       = "#1a1a1b"
+header        = "#1a1a1b"
+surface       = "#232325"
+surface_hover = "#2c2c2f"
+selection     = "#3a2426"
+border        = "#323236"
+text          = "#ececed"
+text_muted    = "#a3a3a8"
+accent        = "#f0545c"
+accent_text   = "#1b0b0c"
+danger        = "#ff6b6b"
+
+# Corner rounding in pixels.
+radius       = 6
+cover_radius = 6
+
+# Text sizes in points. Values below 13 (body) and 12 (small) are raised.
+body_size    = 14.0
+small_size   = 12.5
+heading_size = 20.0
+title_size   = 28.0

@@ -1,0 +1,1267 @@
+//! Glue between the library, the audio engine, the OS media controls,
+//! plugins and the interface.
+
+use eframe::egui;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use crate::i18n::{t, tf, tn};
+use crate::library::import::{self, Import};
+use crate::library::track::origin;
+use crate::library::{Analysis, Library, LookupState};
+use crate::media::{self, Media};
+use crate::metadata::online::{self, Outcome, Query};
+use crate::player::queue::Queue;
+use crate::player::{Engine, State, Status};
+use crate::plugins;
+use crate::settings::{CjkFont, Repeat, Settings};
+use crate::ui::{self, Cmd, Dialog, UiState, View};
+
+/// Read-only state the interface draws from.
+pub struct Core {
+    pub lib: Library,
+    pub settings: Settings,
+    pub queue: Queue,
+    pub status: Status,
+    pub current: Option<i64>,
+    pub import_progress: Option<(usize, usize)>,
+    pub lookups_pending: usize,
+    pub lookups_running: HashSet<i64>,
+    pub analysing: HashSet<i64>,
+    pub plugin_commands: Vec<(usize, String, String)>,
+    /// (id, name, version, description, error)
+    pub plugins: Vec<(String, String, String, String, Option<String>)>,
+    pub plugin_log: Vec<String>,
+    pub media_available: bool,
+}
+
+enum Picked {
+    Import(Vec<PathBuf>),
+    Cover(Vec<i64>, PathBuf),
+}
+
+pub struct App {
+    core: Core,
+    ui: UiState,
+    engine: Engine,
+    media: Media,
+    host: plugins::Host,
+    lookup: online::Worker,
+    import: Option<Import>,
+    pending_imports: Vec<PathBuf>,
+    user_lookups: HashSet<i64>,
+    analysis_tx: crossbeam_channel::Sender<(i64, PathBuf)>,
+    analysis_rx: crossbeam_channel::Receiver<(i64, Result<Analysis, String>)>,
+    picker_tx: crossbeam_channel::Sender<Picked>,
+    picker_rx: crossbeam_channel::Receiver<Picked>,
+    listened_ms: u64,
+    last_tick: Instant,
+    counted: bool,
+    last_ended: u64,
+    last_error: Option<String>,
+    media_sent: (State, Option<i64>, u64),
+    cjk_loaded: bool,
+    plugin_rev: u64,
+    settings_dirty: Option<Instant>,
+    ctx: egui::Context,
+}
+
+fn repainter(ctx: &egui::Context) -> impl Fn() + Send + Sync + Clone + 'static {
+    let c = ctx.clone();
+    move || c.request_repaint()
+}
+
+/// Opens a file, folder or URL with the system's default handler.
+pub fn open_external(target: &str) {
+    #[cfg(windows)]
+    let r = std::process::Command::new("explorer").arg(target).spawn();
+    #[cfg(target_os = "linux")]
+    let r = std::process::Command::new("xdg-open").arg(target).spawn();
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let r = std::process::Command::new("open").arg(target).spawn();
+    if let Err(e) = r {
+        log::warn!("Could not open {target}: {e}");
+    }
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        let settings = Settings::load();
+        crate::i18n::init(&settings.language);
+        let palette = crate::theme::load(&settings.theme).palette();
+        crate::theme::apply(&ctx, &palette);
+        ui::set_palette(&ctx, palette);
+
+        let lib = match Library::open() {
+            Ok(l) => l,
+            Err(e) => {
+                // A broken database should not stop the app from starting.
+                log::error!("Could not open the library database: {e}");
+                let bad = crate::paths::database_path();
+                let _ = std::fs::rename(&bad, bad.with_extension("sqlite.broken"));
+                Library::open().expect("create a fresh library database")
+            }
+        };
+
+        let cjk = match settings.cjk_font {
+            CjkFont::Always => true,
+            CjkFont::Never => false,
+            CjkFont::Auto => lib.has_cjk() || crate::fonts::has_cjk(&crate::i18n::t("meta.name")),
+        };
+        crate::fonts::install(&ctx, cjk);
+
+        let engine = Engine::start(repainter(&ctx));
+        engine.set_volume(if settings.muted { 0.0 } else { settings.volume });
+
+        #[cfg(windows)]
+        let hwnd = {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            cc.window_handle().ok().and_then(|h| match h.as_raw() {
+                RawWindowHandle::Win32(w) => Some(w.hwnd.get() as *mut std::ffi::c_void),
+                _ => None,
+            })
+        };
+        #[cfg(not(windows))]
+        let hwnd = None;
+        let media = Media::new(hwnd, repainter(&ctx));
+
+        let host = plugins::Host::new(&settings.disabled_plugins, repainter(&ctx));
+        let lookup = online::Worker::start(repainter(&ctx));
+
+        let (analysis_tx, rx) = crossbeam_channel::unbounded::<(i64, PathBuf)>();
+        let (done_tx, analysis_rx) = crossbeam_channel::unbounded();
+        let rp = repainter(&ctx);
+        std::thread::Builder::new()
+            .name("analysis".into())
+            .spawn(move || {
+                while let Ok((id, path)) = rx.recv() {
+                    let r = crate::analysis::analyse(&path);
+                    if done_tx.send((id, r)).is_err() {
+                        return;
+                    }
+                    rp();
+                }
+            })
+            .expect("spawn analysis thread");
+        let (picker_tx, picker_rx) = crossbeam_channel::unbounded();
+
+        let core = Core {
+            queue: Queue::new(settings.shuffle, settings.repeat),
+            plugins: host
+                .plugins
+                .iter()
+                .map(|p| {
+                    let by = if p.manifest.author.is_empty() {
+                        p.manifest.version.clone()
+                    } else {
+                        format!("{}  ·  {}", p.manifest.version, p.manifest.author)
+                    };
+                    (
+                        p.manifest.id.clone(),
+                        p.manifest.name.clone(),
+                        by,
+                        p.manifest.description.clone(),
+                        p.error.clone(),
+                    )
+                })
+                .collect(),
+            plugin_commands: host.commands(),
+            plugin_log: host.log_lines(),
+            media_available: media.available(),
+            lib,
+            settings,
+            status: Status::default(),
+            current: None,
+            import_progress: None,
+            lookups_pending: 0,
+            lookups_running: HashSet::new(),
+            analysing: HashSet::new(),
+        };
+        let mut ui_state = UiState::new(&ctx);
+        if core.lib.albums.is_empty() && !core.lib.tracks.is_empty() {
+            ui_state.view = View::Songs;
+        }
+        host.set_tracks(&core.lib.tracks);
+        let plugin_rev = core.lib.revision;
+
+        // Files or folders passed on the command line ("Open with") are imported.
+        let from_args: Vec<PathBuf> = std::env::args()
+            .skip(1)
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+            .collect();
+
+        let mut app = Self {
+            core,
+            ui: ui_state,
+            engine,
+            media,
+            host,
+            lookup,
+            import: None,
+            pending_imports: Vec::new(),
+            user_lookups: HashSet::new(),
+            analysis_tx,
+            analysis_rx,
+            picker_tx,
+            picker_rx,
+            listened_ms: 0,
+            last_tick: Instant::now(),
+            counted: false,
+            last_ended: 0,
+            last_error: None,
+            media_sent: (State::Stopped, None, 0),
+            cjk_loaded: cjk,
+            plugin_rev,
+            settings_dirty: None,
+            ctx,
+        };
+        app.start_import(from_args, false);
+        app
+    }
+
+    // --- playback -------------------------------------------------------
+
+    fn start_track(&mut self, id: i64) {
+        self.finish_current(false);
+        let Some(tr) = self.core.lib.get(id).cloned() else {
+            return;
+        };
+        log::debug!("playing {}", tr.path.display());
+        let gain = if self.core.settings.normalize {
+            tr.replaygain_db.unwrap_or(0.0).clamp(-18.0, 12.0)
+        } else {
+            0.0
+        };
+        self.engine
+            .load(tr.path.clone(), gain, false, Duration::ZERO);
+        self.core.current = Some(id);
+        self.core.queue.current = Some(id);
+        self.listened_ms = 0;
+        self.counted = false;
+        let cover = tr.cover.as_deref().map(crate::covers::cover_url);
+        self.media.set_track(
+            &tr.display_title(),
+            &tr.display_artist(),
+            &tr.album,
+            cover.as_deref(),
+            Some(Duration::from_millis(tr.duration_ms)),
+        );
+        self.ctx
+            .send_viewport_cmd(egui::ViewportCommand::Title(format!(
+                "{}  ·  {}",
+                tr.display_title(),
+                tr.display_artist()
+            )));
+        self.host.track_started(&tr);
+    }
+
+    /// Books the time spent on the current song. `skipped` is true when the
+    /// user moved on before the song finished.
+    fn finish_current(&mut self, skipped: bool) {
+        self.tick();
+        let Some(id) = self.core.current else { return };
+        let listened = std::mem::take(&mut self.listened_ms);
+        let counted = self.counted;
+        if let Some(tr) = self.core.lib.get_mut(id) {
+            tr.listen_ms += listened;
+            if skipped && !counted && listened < 30_000 {
+                tr.skip_count += 1;
+            }
+            let snapshot = tr.clone();
+            self.core.lib.save_stats(id);
+            self.host.track_finished(&snapshot, listened, counted);
+        }
+        self.counted = false;
+    }
+
+    fn tick(&mut self) {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_tick);
+        self.last_tick = now;
+        if self.core.status.state != State::Playing {
+            return;
+        }
+        self.listened_ms += dt.as_millis().min(5_000) as u64;
+        if self.counted {
+            return;
+        }
+        let Some(id) = self.core.current else { return };
+        let Some(tr) = self.core.lib.get(id) else {
+            return;
+        };
+        let threshold = ((tr.duration_ms as f32 * self.core.settings.count_play_after) as u64)
+            .clamp(5_000, 240_000);
+        if self.listened_ms >= threshold {
+            self.counted = true;
+            if let Some(tr) = self.core.lib.get_mut(id) {
+                tr.play_count += 1;
+                tr.last_played = Some(crate::library::now());
+            }
+            let _ = self.core.lib.db.record_play(id, self.listened_ms);
+            self.core.lib.save_stats(id);
+        }
+    }
+
+    fn play_ids(&mut self, ids: Vec<i64>, start: usize, name: String) {
+        if let Some(id) = self.core.queue.play_context(ids, start, name) {
+            self.start_track(id);
+        }
+    }
+
+    fn toggle(&mut self) {
+        match self.core.status.state {
+            State::Playing => {
+                self.engine.pause();
+                self.core.status.state = State::Paused;
+                self.host.playback_changed(false);
+            }
+            State::Paused => {
+                self.engine.play();
+                self.core.status.state = State::Playing;
+                self.last_tick = Instant::now();
+                self.host.playback_changed(true);
+            }
+            State::Stopped => {
+                if let Some(id) = self.core.current {
+                    self.start_track(id);
+                } else {
+                    let ids: Vec<i64> = self.visible_or_all();
+                    self.play_ids(ids, 0, t("sidebar.songs"));
+                }
+            }
+        }
+    }
+
+    fn visible_or_all(&self) -> Vec<i64> {
+        if let Some((_, _, _, _, ids)) = &self.ui.sorted_cache {
+            if !ids.is_empty() {
+                return ids.clone();
+            }
+        }
+        let mut ids: Vec<i64> = self
+            .core
+            .lib
+            .albums
+            .iter()
+            .flat_map(|a| a.tracks.iter().copied())
+            .collect();
+        ids.extend(self.core.lib.loose.iter().copied());
+        ids
+    }
+
+    fn next(&mut self, auto: bool) {
+        self.finish_current(!auto);
+        match self.core.queue.next(auto) {
+            Some(id) => {
+                // finish_current already ran; stop start_track booking twice.
+                self.core.current = None;
+                self.start_track(id);
+            }
+            None => {
+                self.engine.stop();
+                self.core.status.state = State::Stopped;
+                self.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Title("Slopplayer".into()));
+            }
+        }
+    }
+
+    fn previous(&mut self) {
+        if self.core.status.position > Duration::from_secs(3) {
+            self.engine.seek(Duration::ZERO);
+            return;
+        }
+        self.finish_current(true);
+        if let Some(id) = self.core.queue.previous() {
+            self.core.current = None;
+            self.start_track(id);
+        }
+    }
+
+    fn set_volume(&mut self, v: f32) {
+        self.core.settings.volume = v.clamp(0.0, 1.0);
+        self.core.settings.muted = false;
+        self.engine.set_volume(self.core.settings.volume);
+        self.media.set_volume(self.core.settings.volume as f64);
+        self.settings_dirty = Some(Instant::now());
+    }
+
+    fn sync_media(&mut self) {
+        let st = &self.core.status;
+        let secs = st.position.as_secs();
+        let (state, cur, last_secs) = self.media_sent;
+        let jumped = secs.abs_diff(last_secs) > 3 && st.state == State::Playing;
+        if state != st.state
+            || cur != self.core.current
+            || jumped
+            || (st.state == State::Paused && secs != last_secs)
+        {
+            self.media.set_state(
+                st.state == State::Playing,
+                st.state == State::Stopped,
+                st.position,
+            );
+            self.media_sent = (st.state, self.core.current, secs);
+        } else if st.state == State::Playing {
+            self.media_sent.2 = secs;
+        }
+    }
+
+    // --- import and lookup ----------------------------------------------
+
+    fn start_import(&mut self, paths: Vec<PathBuf>, force: bool) {
+        if paths.is_empty() {
+            return;
+        }
+        if self.import.is_some() {
+            self.pending_imports.extend(paths);
+            return;
+        }
+        let known = if force {
+            Default::default()
+        } else {
+            self.core
+                .lib
+                .tracks
+                .iter()
+                .map(|t| (t.path.clone(), t.modified))
+                .collect()
+        };
+        self.import = Some(Import::start(paths, known, repainter(&self.ctx)));
+        self.core.import_progress = Some((0, 0));
+    }
+
+    fn poll_import(&mut self) {
+        let Some(imp) = &mut self.import else { return };
+        let mut finished = false;
+        let mut batches = Vec::new();
+        while let Ok(msg) = imp.rx.try_recv() {
+            match msg {
+                import::Msg::Found(n) => {
+                    imp.total = n;
+                }
+                import::Msg::Batch {
+                    tracks,
+                    done,
+                    total,
+                } => {
+                    imp.done = done;
+                    imp.total = total;
+                    batches.push(tracks);
+                }
+                import::Msg::Finished => finished = true,
+            }
+        }
+        let progress = (imp.done, imp.total);
+        for tracks in batches {
+            let needs_cjk = !self.cjk_loaded
+                && self.core.settings.cjk_font == CjkFont::Auto
+                && tracks.iter().any(|t| {
+                    crate::fonts::has_cjk(&t.title)
+                        || crate::fonts::has_cjk(&t.artist)
+                        || crate::fonts::has_cjk(&t.album)
+                        || crate::fonts::has_cjk(&t.file_stem())
+                });
+            let ids = self.core.lib.add_tracks(tracks);
+            for id in &ids {
+                if let Some(t) = self.core.lib.get(*id) {
+                    self.host.track_imported(t);
+                }
+            }
+            if let Some(imp) = &mut self.import {
+                imp.imported.extend(ids);
+            }
+            if needs_cjk {
+                crate::fonts::install(&self.ctx, true);
+                self.cjk_loaded = true;
+            }
+        }
+        self.core.import_progress = Some(progress);
+        if finished {
+            let imp = self.import.take().unwrap();
+            self.core.import_progress = None;
+            let n = imp.imported.len() as u64;
+            self.ui.toast(if n == 0 {
+                t("import.nothing_new")
+            } else {
+                tn("import.done", n)
+            });
+            self.host.library_changed(self.core.lib.tracks.len());
+            if self.core.settings.online_lookup && self.core.settings.lookup_on_import {
+                let ids: Vec<i64> = imp
+                    .imported
+                    .iter()
+                    .copied()
+                    .filter(|id| self.core.lib.get(*id).map(needs_lookup).unwrap_or(false))
+                    .collect();
+                for id in ids {
+                    self.submit_lookup(id, false);
+                }
+            }
+            if !self.pending_imports.is_empty() {
+                let next = std::mem::take(&mut self.pending_imports);
+                self.start_import(next, false);
+            }
+        }
+    }
+
+    fn submit_lookup(&mut self, id: i64, from_user: bool) {
+        if !self.core.settings.online_lookup || self.core.lookups_running.contains(&id) {
+            return;
+        }
+        let Some(tr) = self.core.lib.get(id) else {
+            return;
+        };
+        let q = Query {
+            track_id: id,
+            title: tr.display_title(),
+            artist: tr.artist.clone(),
+            album: tr.album.clone(),
+            duration_ms: tr.duration_ms,
+            source_kind: tr.source_kind.clone(),
+            source_url: tr.source_url.clone(),
+            has_cover: tr.cover.is_some(),
+            fetch_covers: self.core.settings.fetch_covers,
+            ..Default::default()
+        };
+        self.core.lookups_running.insert(id);
+        if from_user {
+            self.user_lookups.insert(id);
+        }
+        self.lookup.submit(q);
+    }
+
+    fn poll_lookups(&mut self) {
+        let mut changed = Vec::new();
+        while let Ok((id, outcome)) = self.lookup.rx.try_recv() {
+            self.core.lookups_running.remove(&id);
+            let from_user = self.user_lookups.remove(&id);
+            let Some(tr) = self.core.lib.get_mut(id) else {
+                continue;
+            };
+            let mut filled = 0;
+            match outcome {
+                Outcome::Found(found) => {
+                    for (field, value, from) in found.fields {
+                        let existing = tr.get_field(&field);
+                        let guess = matches!(
+                            tr.origins.get(&field).map(|s| s.as_str()),
+                            Some(origin::FILENAME)
+                        );
+                        // MusicBrainz knows better than our guess from a video title.
+                        let video_guess = from == origin::MUSICBRAINZ
+                            && matches!(
+                                tr.origins.get(&field).map(|s| s.as_str()),
+                                Some(origin::YOUTUBE)
+                            )
+                            && matches!(field.as_str(), "title" | "artist");
+                        if (existing.is_empty() || guess || video_guess)
+                            && existing != value
+                            && tr.set_field(&field, &value)
+                        {
+                            tr.origins.insert(field, from.to_string());
+                            filled += 1;
+                        }
+                    }
+                    if let Some((key, from)) = found.cover {
+                        if tr.cover.is_none()
+                            || matches!(
+                                tr.origins.get("cover").map(|s| s.as_str()),
+                                Some(origin::YOUTUBE)
+                            ) && from != origin::YOUTUBE
+                        {
+                            tr.cover = Some(key);
+                            tr.origins.insert("cover".into(), from.into());
+                            filled += 1;
+                        }
+                    }
+                    if let Some(mb) = found.musicbrainz_id {
+                        tr.musicbrainz_id = mb;
+                    }
+                    tr.lookup = LookupState::Found;
+                }
+                Outcome::NothingFound => tr.lookup = LookupState::NothingFound,
+                Outcome::Failed(e) => {
+                    tr.lookup = LookupState::Failed;
+                    if from_user {
+                        self.ui.toast(tf("lookup.failed", &[("error", &e)]));
+                    }
+                }
+            }
+            let snapshot = tr.clone();
+            for (field, value, plugin) in self.host.lookup(&snapshot) {
+                if let Some(tr) = self.core.lib.get_mut(id) {
+                    if tr.get_field(&field).is_empty() && tr.set_field(&field, &value) {
+                        tr.origins.insert(field, plugin);
+                        filled += 1;
+                    }
+                }
+            }
+            if from_user {
+                let name = snapshot.display_title();
+                self.ui.toast(if filled > 0 {
+                    tf("lookup.updated", &[("title", &name)])
+                } else {
+                    tf("lookup.nothing_new", &[("title", &name)])
+                });
+            }
+            changed.push(id);
+        }
+        if !changed.is_empty() {
+            self.share_album_covers(&changed);
+            self.core.lib.save_many(&changed);
+        }
+        self.core.lookups_pending = self.lookup.pending();
+    }
+
+    /// When one song of an album gets a cover, give it to the rest too.
+    fn share_album_covers(&mut self, ids: &[i64]) {
+        let mut extra = Vec::new();
+        for id in ids {
+            let Some(tr) = self.core.lib.get(*id) else {
+                continue;
+            };
+            let (Some(cover), Some(key)) = (tr.cover.clone(), self.core.lib.album_key_of(tr))
+            else {
+                continue;
+            };
+            let from = tr.origins.get("cover").cloned().unwrap_or_default();
+            let Some(album) = self.core.lib.album(&key) else {
+                continue;
+            };
+            let others: Vec<i64> = album.tracks.clone();
+            for o in others {
+                if let Some(t2) = self.core.lib.get_mut(o) {
+                    if t2.cover.is_none() {
+                        t2.cover = Some(cover.clone());
+                        t2.origins.insert("cover".into(), from.clone());
+                        extra.push(o);
+                    }
+                }
+            }
+        }
+        if !extra.is_empty() {
+            self.core.lib.save_many(&extra);
+        }
+    }
+
+    fn poll_workers(&mut self) {
+        while let Ok((id, result)) = self.analysis_rx.try_recv() {
+            self.core.analysing.remove(&id);
+            match result {
+                Ok(a) => {
+                    if let Some(tr) = self.core.lib.get_mut(id) {
+                        tr.analysis = Some(a);
+                    }
+                    self.core.lib.save_stats(id);
+                }
+                Err(e) => self.ui.toast(tf("info.check_failed", &[("error", &e)])),
+            }
+        }
+        while let Ok(p) = self.picker_rx.try_recv() {
+            match p {
+                Picked::Import(paths) => {
+                    if let Some(first) = paths.first() {
+                        self.core.settings.last_import_dir = first
+                            .parent()
+                            .map(|p| p.to_path_buf())
+                            .or(Some(first.clone()));
+                        self.settings_dirty = Some(Instant::now());
+                    }
+                    self.start_import(paths, false);
+                }
+                Picked::Cover(ids, path) => match std::fs::read(&path)
+                    .ok()
+                    .and_then(|b| crate::covers::store(&b, false))
+                {
+                    Some(key) => {
+                        for id in &ids {
+                            if let Some(tr) = self.core.lib.get_mut(*id) {
+                                tr.cover = Some(key.clone());
+                                tr.origins.insert("cover".into(), origin::USER.into());
+                            }
+                        }
+                        self.core.lib.save_many(&ids);
+                    }
+                    None => self.ui.toast(t("cover.unreadable")),
+                },
+            }
+        }
+    }
+
+    fn pick(&self, kind: &'static str, ids: Vec<i64>) {
+        let tx = self.picker_tx.clone();
+        let start = self.core.settings.last_import_dir.clone();
+        let rp = repainter(&self.ctx);
+        std::thread::spawn(move || {
+            let mut dlg = rfd::FileDialog::new();
+            if let Some(dir) = &start {
+                dlg = dlg.set_directory(dir);
+            }
+            let picked = match kind {
+                "files" => dlg
+                    .add_filter(t("import.filter_audio"), crate::metadata::AUDIO_EXTENSIONS)
+                    .pick_files()
+                    .map(Picked::Import),
+                "folder" => dlg.pick_folder().map(|f| Picked::Import(vec![f])),
+                _ => dlg
+                    .add_filter(t("import.filter_images"), &["jpg", "jpeg", "png", "webp"])
+                    .pick_file()
+                    .map(|f| Picked::Cover(ids, f)),
+            };
+            if let Some(p) = picked {
+                let _ = tx.send(p);
+                rp();
+            }
+        });
+    }
+
+    fn apply_plugin_actions(&mut self) -> Option<Duration> {
+        let (actions, next) = self.host.poll();
+        for a in actions {
+            match a {
+                plugins::Action::Play => {
+                    if self.core.status.state != State::Playing {
+                        self.toggle()
+                    }
+                }
+                plugins::Action::Pause => {
+                    if self.core.status.state == State::Playing {
+                        self.toggle()
+                    }
+                }
+                plugins::Action::Toggle => self.toggle(),
+                plugins::Action::Next => self.next(false),
+                plugins::Action::Previous => self.previous(),
+                plugins::Action::Seek(s) => self.engine.seek(Duration::from_secs_f64(s.max(0.0))),
+                plugins::Action::SetVolume(v) => self.set_volume(v),
+                plugins::Action::PlayTrack(id) => self.play_ids(vec![id], 0, t("queue.plugin")),
+                plugins::Action::QueueTrack(id) => self.core.queue.add(&[id]),
+                plugins::Action::PlayNext(id) => self.core.queue.play_next(&[id]),
+                plugins::Action::Notify(msg) => self.ui.toast(msg),
+                plugins::Action::SetField {
+                    track,
+                    field,
+                    value,
+                } => {
+                    if let Some(tr) = self.core.lib.get_mut(track) {
+                        if tr.set_field(&field, &value) {
+                            tr.origins.insert(field, "plugin".into());
+                            self.core.lib.save(track);
+                        }
+                    }
+                }
+            }
+        }
+        self.core.plugin_commands = self.host.commands();
+        self.core.plugin_log = self.host.log_lines();
+        if self.core.lib.revision != self.plugin_rev && !self.host.is_empty() {
+            self.plugin_rev = self.core.lib.revision;
+            self.host.set_tracks(&self.core.lib.tracks);
+        }
+        next
+    }
+
+    fn handle_media_events(&mut self) {
+        while let Ok(ev) = self.media.rx.try_recv() {
+            match ev {
+                media::Event::Play => {
+                    if self.core.status.state != State::Playing {
+                        self.toggle();
+                    }
+                }
+                media::Event::Pause => {
+                    if self.core.status.state == State::Playing {
+                        self.toggle();
+                    }
+                }
+                media::Event::Toggle => self.toggle(),
+                media::Event::Next => self.next(false),
+                media::Event::Previous => self.previous(),
+                media::Event::Stop => {
+                    self.finish_current(true);
+                    self.engine.stop();
+                    self.core.status.state = State::Stopped;
+                }
+                media::Event::SeekBy(s) => {
+                    let p = self.core.status.position.as_secs_f64() + s;
+                    self.engine.seek(Duration::from_secs_f64(p.max(0.0)));
+                }
+                media::Event::SetPosition(p) => self.engine.seek(p),
+                media::Event::SetVolume(v) => self.set_volume(v as f32),
+                media::Event::Raise => self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
+                media::Event::Quit => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            }
+        }
+    }
+
+    fn handle_input(&mut self, cmds: &mut Vec<Cmd>) {
+        let typing = self.ctx.wants_keyboard_input();
+        let dropped: Vec<PathBuf> = self.ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        if !dropped.is_empty() {
+            self.start_import(dropped, false);
+        }
+        self.ctx.input_mut(|i| {
+            use egui::{Key, KeyboardShortcut, Modifiers};
+            if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::F)) {
+                self.ui.focus_search = true;
+            }
+            if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::ArrowRight)) {
+                cmds.push(Cmd::Next);
+            }
+            if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::ArrowLeft)) {
+                cmds.push(Cmd::Previous);
+            }
+            if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::ArrowUp)) {
+                cmds.push(Cmd::SetVolume((self.core.settings.volume + 0.05).min(1.0)));
+            }
+            if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::ArrowDown)) {
+                cmds.push(Cmd::SetVolume((self.core.settings.volume - 0.05).max(0.0)));
+            }
+            if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::ALT, Key::ArrowLeft))
+                || i.pointer.button_pressed(egui::PointerButton::Extra1)
+            {
+                cmds.push(Cmd::Back);
+            }
+            if !typing && self.ui.dialog.is_none() && i.consume_key(Modifiers::NONE, Key::Space) {
+                cmds.push(Cmd::Toggle);
+            }
+        });
+    }
+
+    fn apply(&mut self, cmd: Cmd) {
+        match cmd {
+            Cmd::PlayIds { ids, start, name } => self.play_ids(ids, start, name),
+            Cmd::ShuffleIds { ids, name } => {
+                self.core.settings.shuffle = true;
+                if let Some(id) = self.core.queue.shuffle_context(ids, name) {
+                    self.start_track(id);
+                }
+            }
+            Cmd::PlayNext(ids) => {
+                self.ui.toast(tn("queue.added_next", ids.len() as u64));
+                self.core.queue.play_next(&ids);
+            }
+            Cmd::AddToQueue(ids) => {
+                self.ui.toast(tn("queue.added", ids.len() as u64));
+                self.core.queue.add(&ids);
+            }
+            Cmd::Toggle => self.toggle(),
+            Cmd::Next => self.next(false),
+            Cmd::Previous => self.previous(),
+            Cmd::Seek(d) => {
+                self.engine.seek(d);
+                self.core.status.position = d;
+                self.media
+                    .set_state(self.core.status.state == State::Playing, false, d);
+            }
+            Cmd::SetVolume(v) => self.set_volume(v),
+            Cmd::ToggleMute => {
+                self.core.settings.muted = !self.core.settings.muted;
+                self.engine.set_volume(if self.core.settings.muted {
+                    0.0
+                } else {
+                    self.core.settings.volume
+                });
+                self.settings_dirty = Some(Instant::now());
+            }
+            Cmd::SetShuffle(on) => {
+                self.core.queue.set_shuffle(on);
+                self.core.settings.shuffle = on;
+                self.settings_dirty = Some(Instant::now());
+            }
+            Cmd::CycleRepeat => {
+                let r = match self.core.queue.repeat {
+                    Repeat::Off => Repeat::All,
+                    Repeat::All => Repeat::One,
+                    Repeat::One => Repeat::Off,
+                };
+                self.core.queue.repeat = r;
+                self.core.settings.repeat = r;
+                self.settings_dirty = Some(Instant::now());
+            }
+            Cmd::SetLiked(ids, on) => {
+                for id in &ids {
+                    if let Some(tr) = self.core.lib.get_mut(*id) {
+                        tr.liked = on;
+                    }
+                    self.core.lib.save_stats(*id);
+                }
+            }
+            Cmd::Navigate(view) => {
+                if self.ui.view != view {
+                    let prev = std::mem::replace(&mut self.ui.view, view);
+                    if prev != View::Search || self.ui.view != View::Search {
+                        self.ui.history.push(prev);
+                    }
+                    if self.ui.history.len() > 50 {
+                        self.ui.history.remove(0);
+                    }
+                    self.ui.selected.clear();
+                    self.ui.anchor = None;
+                }
+            }
+            Cmd::Back => {
+                if let Some(v) = self.ui.history.pop() {
+                    self.ui.view = v;
+                    self.ui.selected.clear();
+                }
+            }
+            Cmd::ImportFiles => self.pick("files", Vec::new()),
+            Cmd::ImportFolder => self.pick("folder", Vec::new()),
+            Cmd::PickCover(ids) => self.pick("cover", ids),
+            Cmd::CancelImport => {
+                if let Some(i) = &self.import {
+                    i.cancel();
+                }
+                self.pending_imports.clear();
+            }
+            Cmd::OpenEdit(ids) => {
+                self.ui.dialog = Some(Dialog::Edit(ui::dialogs::EditDialog::new(&self.core, ids)));
+            }
+            Cmd::SaveEdit {
+                ids,
+                changes,
+                write_file,
+            } => {
+                let mut errors = 0;
+                for id in &ids {
+                    if let Some(tr) = self.core.lib.get_mut(*id) {
+                        for (field, value) in &changes {
+                            if tr.set_field(field, value) {
+                                tr.origins.insert(field.clone(), origin::USER.into());
+                            }
+                        }
+                        if write_file {
+                            if let Err(e) = crate::metadata::write_tags(tr) {
+                                log::warn!("Writing tags to {} failed: {e}", tr.path.display());
+                                errors += 1;
+                            } else if let Ok(md) = std::fs::metadata(&tr.path) {
+                                tr.modified = md
+                                    .modified()
+                                    .ok()
+                                    .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                                    .map(|d| d.as_secs() as i64)
+                                    .unwrap_or(tr.modified);
+                            }
+                        }
+                    }
+                }
+                self.core.lib.save_many(&ids);
+                if errors > 0 {
+                    self.ui.toast(tn("edit.write_failed", errors));
+                }
+            }
+            Cmd::Lookup(ids) => {
+                if !self.core.settings.online_lookup {
+                    self.ui.toast(t("lookup.disabled"));
+                }
+                for id in ids {
+                    self.submit_lookup(id, true);
+                }
+            }
+            Cmd::LookupAllMissing => {
+                let ids: Vec<i64> = self
+                    .core
+                    .lib
+                    .tracks
+                    .iter()
+                    .filter(|t| {
+                        matches!(t.lookup, LookupState::NotTried | LookupState::Failed)
+                            && needs_lookup(t)
+                    })
+                    .map(|t| t.id)
+                    .collect();
+                self.ui.toast(tn("lookup.queued", ids.len() as u64));
+                for id in ids {
+                    self.submit_lookup(id, false);
+                }
+            }
+            Cmd::Analyse(id) => {
+                if let Some(tr) = self.core.lib.get(id) {
+                    self.core.analysing.insert(id);
+                    let _ = self.analysis_tx.send((id, tr.path.clone()));
+                }
+            }
+            Cmd::ShowInFolder(id) => {
+                if let Some(tr) = self.core.lib.get(id) {
+                    show_in_folder(&tr.path);
+                }
+            }
+            Cmd::OpenUrl(u) => open_external(&u),
+            Cmd::OpenDataFolder => open_external(&crate::paths::data_dir().to_string_lossy()),
+            Cmd::Remove(ids) => {
+                if self.core.current.map(|c| ids.contains(&c)).unwrap_or(false) {
+                    self.finish_current(true);
+                    self.engine.stop();
+                    self.core.current = None;
+                }
+                self.core.queue.remove_everywhere(&ids);
+                self.core.lib.remove_tracks(&ids);
+                self.ui.selected.clear();
+                self.ui.toast(tn("library.removed", ids.len() as u64));
+            }
+            Cmd::RemoveMissing => {
+                let gone: Vec<i64> = self
+                    .core
+                    .lib
+                    .tracks
+                    .iter()
+                    .filter(|t| !t.path.exists())
+                    .map(|t| t.id)
+                    .collect();
+                let n = gone.len() as u64;
+                self.apply(Cmd::Remove(gone));
+                if n == 0 {
+                    self.ui.toast(t("library.none_missing"));
+                }
+            }
+            Cmd::Rescan => {
+                let paths: Vec<PathBuf> = self
+                    .core
+                    .lib
+                    .tracks
+                    .iter()
+                    .map(|t| t.path.clone())
+                    .filter(|p| p.exists())
+                    .collect();
+                self.start_import(paths, true);
+            }
+            Cmd::NewPlaylist { name, tracks } => match self.core.lib.db.create_playlist(&name) {
+                Ok(id) => {
+                    if !tracks.is_empty() {
+                        let _ = self.core.lib.db.set_playlist_tracks(id, &tracks);
+                    }
+                    self.core.lib.reload_playlists();
+                    self.apply(Cmd::Navigate(View::Playlist(id)));
+                }
+                Err(e) => log::warn!("create playlist: {e}"),
+            },
+            Cmd::RenamePlaylist(id, name) => {
+                let _ = self.core.lib.db.rename_playlist(id, &name);
+                self.core.lib.reload_playlists();
+            }
+            Cmd::DeletePlaylist(id) => {
+                let _ = self.core.lib.db.delete_playlist(id);
+                self.core.lib.reload_playlists();
+                if self.ui.view == View::Playlist(id) {
+                    self.ui.view = View::Albums;
+                }
+            }
+            Cmd::AddToPlaylist { playlist, ids } => {
+                let name = self
+                    .core
+                    .lib
+                    .playlist(playlist)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_default();
+                self.core.lib.add_to_playlist(playlist, &ids);
+                self.ui
+                    .toast(tn("playlist.added", ids.len() as u64).replace("{name}", &name));
+            }
+            Cmd::RemoveFromPlaylist {
+                playlist,
+                positions,
+            } => {
+                if let Some(p) = self.core.lib.playlist(playlist) {
+                    let tracks: Vec<i64> = p
+                        .tracks
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| !positions.contains(i))
+                        .map(|(_, t)| *t)
+                        .collect();
+                    self.core.lib.set_playlist(playlist, tracks);
+                }
+            }
+            Cmd::MoveInPlaylist { playlist, from, to } => {
+                if let Some(p) = self.core.lib.playlist(playlist) {
+                    let mut tracks = p.tracks.clone();
+                    if from < tracks.len() && to < tracks.len() {
+                        let x = tracks.remove(from);
+                        tracks.insert(to, x);
+                        self.core.lib.set_playlist(playlist, tracks);
+                    }
+                }
+            }
+            Cmd::SetAlbum { ids, album, artist } => {
+                for id in &ids {
+                    if let Some(tr) = self.core.lib.get_mut(*id) {
+                        tr.album = album.clone();
+                        tr.origins.insert("album".into(), origin::USER.into());
+                        if !artist.is_empty() {
+                            tr.album_artist = artist.clone();
+                            tr.origins
+                                .insert("album_artist".into(), origin::USER.into());
+                        }
+                    }
+                }
+                self.core.lib.save_many(&ids);
+                self.ui
+                    .toast(tn("album.added", ids.len() as u64).replace("{name}", &album));
+            }
+            Cmd::SkipToUpcoming(offset) => {
+                self.finish_current(true);
+                if let Some(id) = self.core.queue.skip_to_upcoming(offset) {
+                    self.core.current = None;
+                    self.start_track(id);
+                }
+            }
+            Cmd::RemoveFromQueue(i) => {
+                self.core.queue.manual.remove(i);
+            }
+            Cmd::ClearQueue => self.core.queue.clear_manual(),
+            Cmd::RunPluginCommand(i) => self.host.run_command(i),
+            Cmd::ApplySettings(new) => self.apply_settings(*new),
+        }
+    }
+
+    fn apply_settings(&mut self, new: Settings) {
+        let old = std::mem::replace(&mut self.core.settings, new);
+        let s = &self.core.settings;
+        if old.language != s.language {
+            crate::i18n::init(&s.language);
+            self.core.lib.rebuild();
+        }
+        if old.theme != s.theme {
+            let p = crate::theme::load(&s.theme).palette();
+            crate::theme::apply(&self.ctx, &p);
+            ui::set_palette(&self.ctx, p);
+        }
+        if old.cjk_font != s.cjk_font {
+            let want = match s.cjk_font {
+                CjkFont::Always => true,
+                CjkFont::Never => false,
+                CjkFont::Auto => self.core.lib.has_cjk(),
+            };
+            if want != self.cjk_loaded {
+                crate::fonts::install(&self.ctx, want);
+                self.cjk_loaded = want;
+            }
+        }
+        if old.disabled_plugins != s.disabled_plugins {
+            self.ui.toast(t("settings.restart_plugins"));
+        }
+        self.settings_dirty = Some(Instant::now());
+    }
+}
+
+fn needs_lookup(t: &crate::library::Track) -> bool {
+    t.lookup == LookupState::NotTried
+        && (t.album.is_empty()
+            || t.artist.is_empty()
+            || t.cover.is_none()
+            || t.year.is_none()
+            || matches!(
+                t.origins.get("title").map(|s| s.as_str()),
+                Some(origin::FILENAME)
+            ))
+}
+
+fn show_in_folder(path: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer")
+            .raw_arg(format!("/select,\"{}\"", path.display()))
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        // Ask the file manager to highlight the file; fall back to opening the folder.
+        let uri = format!("file://{}", path.display());
+        let ok = std::process::Command::new("dbus-send")
+            .args([
+                "--session",
+                "--dest=org.freedesktop.FileManager1",
+                "--type=method_call",
+                "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1.ShowItems",
+                &format!("array:string:{uri}"),
+                "string:",
+            ])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            if let Some(dir) = path.parent() {
+                open_external(&dir.to_string_lossy());
+            }
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.core.status = self.engine.status();
+        if self.core.status.error != self.last_error {
+            if let Some(e) = &self.core.status.error {
+                self.ui.toast(tf("player.error", &[("error", e)]));
+            }
+            self.last_error = self.core.status.error.clone();
+        }
+        if self.core.status.ended != self.last_ended {
+            self.last_ended = self.core.status.ended;
+            self.next(true);
+        }
+        self.tick();
+        self.handle_media_events();
+        self.poll_import();
+        self.poll_lookups();
+        self.poll_workers();
+        let timer = self.apply_plugin_actions();
+
+        let mut cmds = Vec::new();
+        self.handle_input(&mut cmds);
+        ui::draw(ctx, &self.core, &mut self.ui, &mut cmds);
+        for c in cmds {
+            self.apply(c);
+        }
+        self.sync_media();
+
+        if let Some(at) = self.settings_dirty {
+            if at.elapsed() > Duration::from_secs(1) {
+                self.core.settings.save();
+                self.settings_dirty = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(1100));
+            }
+        }
+
+        // Redraw only as often as needed: a few times a second while playing
+        // so the clock moves, rarely when minimised, never when idle.
+        let minimised = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        if self.core.status.state == State::Playing {
+            let every = if minimised {
+                5_000
+            } else if focused {
+                250
+            } else {
+                1_000
+            };
+            ctx.request_repaint_after(Duration::from_millis(every));
+        }
+        if let Some(t) = timer {
+            ctx.request_repaint_after(t);
+        }
+        if self.import.is_some() || self.core.lookups_pending > 0 || !self.core.analysing.is_empty()
+        {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.finish_current(false);
+        self.core.settings.save();
+    }
+}

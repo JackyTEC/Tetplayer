@@ -1,0 +1,743 @@
+//! Interface. Views read the app state (`Core`) and emit [`Cmd`]s, which the
+//! app carries out after drawing. That keeps drawing code free of side
+//! effects and makes it easy to add new views.
+
+pub mod albums;
+pub mod dialogs;
+pub mod header;
+pub mod icons;
+pub mod info;
+pub mod queue_view;
+pub mod settings_view;
+pub mod sidebar;
+pub mod songs;
+
+use eframe::egui::{self, vec2, Align, Color32, CornerRadius, Id, Layout, RichText, Sense, Ui};
+use std::collections::HashSet;
+use std::time::Duration;
+
+use crate::app::Core;
+use crate::covers::CoverCache;
+use crate::i18n::{t, tf, tn};
+use crate::library::Track;
+use crate::theme::Palette;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum View {
+    Albums,
+    Album(String),
+    Artists,
+    Artist(String),
+    Songs,
+    NoAlbum,
+    Recent,
+    MostPlayed,
+    Liked,
+    Playlist(i64),
+    Queue,
+    Info(i64),
+    Search,
+    Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SortBy {
+    Title,
+    Artist,
+    Album,
+    Format,
+    Duration,
+    Plays,
+    Added,
+}
+
+#[derive(Clone, Debug)]
+pub enum Cmd {
+    PlayIds {
+        ids: Vec<i64>,
+        start: usize,
+        name: String,
+    },
+    ShuffleIds {
+        ids: Vec<i64>,
+        name: String,
+    },
+    PlayNext(Vec<i64>),
+    AddToQueue(Vec<i64>),
+    Toggle,
+    Next,
+    Previous,
+    Seek(Duration),
+    SetVolume(f32),
+    ToggleMute,
+    SetShuffle(bool),
+    CycleRepeat,
+    SetLiked(Vec<i64>, bool),
+    Navigate(View),
+    Back,
+    ImportFiles,
+    ImportFolder,
+    CancelImport,
+    OpenEdit(Vec<i64>),
+    SaveEdit {
+        ids: Vec<i64>,
+        changes: Vec<(String, String)>,
+        write_file: bool,
+    },
+    Lookup(Vec<i64>),
+    LookupAllMissing,
+    Analyse(i64),
+    ShowInFolder(i64),
+    OpenUrl(String),
+    Remove(Vec<i64>),
+    RemoveMissing,
+    Rescan,
+    NewPlaylist {
+        name: String,
+        tracks: Vec<i64>,
+    },
+    RenamePlaylist(i64, String),
+    DeletePlaylist(i64),
+    AddToPlaylist {
+        playlist: i64,
+        ids: Vec<i64>,
+    },
+    RemoveFromPlaylist {
+        playlist: i64,
+        positions: Vec<usize>,
+    },
+    MoveInPlaylist {
+        playlist: i64,
+        from: usize,
+        to: usize,
+    },
+    SetAlbum {
+        ids: Vec<i64>,
+        album: String,
+        artist: String,
+    },
+    PickCover(Vec<i64>),
+    SkipToUpcoming(usize),
+    RemoveFromQueue(usize),
+    ClearQueue,
+    RunPluginCommand(usize),
+    ApplySettings(Box<crate::settings::Settings>),
+    OpenDataFolder,
+}
+
+pub type SortedCache = (u64, View, (SortBy, bool), String, Vec<i64>);
+
+pub enum Dialog {
+    Edit(dialogs::EditDialog),
+    Name(dialogs::NameDialog),
+    Confirm {
+        text: String,
+        ok_label: String,
+        cmd: Cmd,
+    },
+}
+
+pub struct UiState {
+    pub view: View,
+    pub history: Vec<View>,
+    pub search: String,
+    pub focus_search: bool,
+    pub selected: HashSet<i64>,
+    pub anchor: Option<usize>,
+    pub hovered_row: Option<(Id, usize)>,
+    pub sort: (SortBy, bool),
+    /// (library revision, view, sort, filter) -> sorted ids, so big lists are
+    /// not re-sorted every frame.
+    pub sorted_cache: Option<SortedCache>,
+    pub covers: CoverCache,
+    pub dialog: Option<Dialog>,
+    pub toasts: Vec<(String, std::time::Instant)>,
+    pub settings_draft: Option<crate::settings::Settings>,
+    pub seek_drag: Option<f32>,
+    pub show_plugin_log: bool,
+    pub album_sort: AlbumSort,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlbumSort {
+    Title,
+    Artist,
+    Added,
+    Year,
+}
+
+impl UiState {
+    pub fn new(ctx: &egui::Context) -> Self {
+        Self {
+            view: View::Albums,
+            history: Vec::new(),
+            search: String::new(),
+            focus_search: false,
+            selected: HashSet::new(),
+            anchor: None,
+            hovered_row: None,
+            sort: (SortBy::Artist, true),
+            sorted_cache: None,
+            covers: CoverCache::new(ctx.clone()),
+            dialog: None,
+            toasts: Vec::new(),
+            settings_draft: None,
+            seek_drag: None,
+            show_plugin_log: false,
+            album_sort: AlbumSort::Artist,
+        }
+    }
+
+    pub fn toast(&mut self, text: impl Into<String>) {
+        self.toasts.push((text.into(), std::time::Instant::now()));
+    }
+}
+
+// --- helpers ---------------------------------------------------------------
+
+pub fn set_palette(ctx: &egui::Context, p: Palette) {
+    ctx.data_mut(|d| d.insert_temp(Id::NULL.with("palette"), p));
+}
+
+pub fn palette(ui: &Ui) -> Palette {
+    palette_ctx(ui.ctx())
+}
+
+pub fn palette_ctx(ctx: &egui::Context) -> Palette {
+    ctx.data(|d| d.get_temp::<Palette>(Id::NULL.with("palette")))
+        .unwrap_or_default()
+}
+
+pub fn strong(text: impl Into<String>) -> RichText {
+    RichText::new(text).text_style(egui::TextStyle::Name("strong".into()))
+}
+
+pub fn title(text: impl Into<String>) -> RichText {
+    RichText::new(text).text_style(egui::TextStyle::Name("title".into()))
+}
+
+pub fn muted(ui: &Ui, text: impl Into<String>) -> RichText {
+    RichText::new(text).color(palette(ui).text_muted)
+}
+
+pub fn fmt_time(ms: u64) -> String {
+    let s = ms / 1000;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+/// "48 minutes", "2 hours 5 minutes".
+pub fn fmt_total(ms: u64) -> String {
+    let mins = (ms + 30_000) / 60_000;
+    if mins < 60 {
+        tn("time.minutes", mins)
+    } else {
+        let h = mins / 60;
+        let m = mins % 60;
+        if m == 0 {
+            tn("time.hours", h)
+        } else {
+            format!("{} {}", tn("time.hours", h), tn("time.minutes", m))
+        }
+    }
+}
+
+pub fn fmt_size(bytes: u64) -> String {
+    let b = bytes as f64;
+    if b >= 1024.0 * 1024.0 * 1024.0 {
+        format!("{:.2} GB", b / 1024.0 / 1024.0 / 1024.0)
+    } else if b >= 1024.0 * 1024.0 {
+        format!("{:.1} MB", b / 1024.0 / 1024.0)
+    } else {
+        format!("{:.0} KB", b / 1024.0)
+    }
+}
+
+/// Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+pub fn fmt_date(ts: i64) -> String {
+    let (y, m, d) = civil(ts.div_euclid(86_400));
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+pub fn fmt_ago(ts: i64) -> String {
+    let diff = (crate::library::now() - ts).max(0) as u64;
+    match diff {
+        0..=59 => t("time.just_now"),
+        60..=3599 => tn("time.minutes_ago", diff / 60),
+        3600..=86_399 => tn("time.hours_ago", diff / 3600),
+        86_400..=172_799 => t("time.yesterday"),
+        _ if diff < 30 * 86_400 => tn("time.days_ago", diff / 86_400),
+        _ => fmt_date(ts),
+    }
+}
+
+/// Short format label for lists: "FLAC 24/96", "MP3 320", "Opus 160".
+pub fn format_label(t: &Track) -> String {
+    let codec = if t.codec.is_empty() {
+        t.extension().to_uppercase()
+    } else {
+        t.codec.clone()
+    };
+    if t.lossless {
+        match (t.bit_depth, t.sample_rate) {
+            (Some(b), Some(r)) => {
+                let khz = r as f32 / 1000.0;
+                let khz = if (khz - khz.round()).abs() < 0.05 {
+                    format!("{}", khz.round() as u32)
+                } else {
+                    format!("{khz:.1}")
+                };
+                format!("{codec} {b}/{khz}")
+            }
+            _ => codec,
+        }
+    } else {
+        match t.bitrate_kbps {
+            Some(k) => format!("{codec} {k}"),
+            None => codec,
+        }
+    }
+}
+
+/// A plain colour derived from text, for albums without artwork.
+fn tint_for(seed: &str, pal: &Palette) -> Color32 {
+    let mut h: u32 = 2166136261;
+    for b in seed.bytes() {
+        h = (h ^ b as u32).wrapping_mul(16777619);
+    }
+    let hue = (h % 360) as f32 / 360.0;
+    let (s, v) = if pal.dark { (0.22, 0.30) } else { (0.18, 0.86) };
+    let c = egui::ecolor::Hsva::new(hue, s, v, 1.0);
+    c.into()
+}
+
+/// Draws cover art, or a flat tile with the first letter if there is none.
+pub fn cover(
+    ui: &mut Ui,
+    covers: &mut CoverCache,
+    key: Option<&str>,
+    seed: &str,
+    size: f32,
+    sense: Sense,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size), sense);
+    paint_cover(ui, covers, rect, key, seed);
+    resp
+}
+
+pub fn paint_cover(
+    ui: &Ui,
+    covers: &mut CoverCache,
+    rect: egui::Rect,
+    key: Option<&str>,
+    seed: &str,
+) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let pal = palette(ui);
+    let radius = if rect.width() < 60.0 {
+        (pal.cover_radius / 2).max(2)
+    } else {
+        pal.cover_radius
+    };
+    let cr = CornerRadius::same(radius);
+    let px = rect.width() * ui.ctx().pixels_per_point();
+    if let Some(tex) = key.and_then(|k| covers.get(k, px)) {
+        egui::Image::new((tex, rect.size()))
+            .corner_radius(cr)
+            .paint_at(ui, rect);
+        return;
+    }
+    let tint = tint_for(seed, &pal);
+    ui.painter().rect_filled(rect, cr, tint);
+    let letter: String = seed
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_default();
+    if !letter.is_empty() && rect.width() >= 28.0 {
+        let fg = if pal.dark {
+            Color32::from_white_alpha(150)
+        } else {
+            Color32::from_black_alpha(120)
+        };
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            letter,
+            egui::FontId::new(rect.width() * 0.38, egui::FontFamily::Name("strong".into())),
+            fg,
+        );
+    }
+}
+
+/// Filled accent button used for the main action on a page.
+pub fn primary_button(ui: &mut Ui, icon: icons::Icon, label: &str) -> egui::Response {
+    let pal = palette(ui);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, pal.accent_text);
+    let size = vec2(galley.size().x + 52.0, 34.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let fill = if resp.hovered() {
+        pal.accent.gamma_multiply(0.9)
+    } else {
+        pal.accent
+    };
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(pal.radius), fill);
+    let icon_rect =
+        egui::Rect::from_center_size(rect.left_center() + vec2(22.0, 0.0), vec2(14.0, 14.0));
+    icons::paint(ui.painter(), icon_rect, icon, pal.accent_text);
+    ui.painter().galley(
+        rect.left_center() + vec2(36.0, -galley.size().y / 2.0),
+        galley,
+        pal.accent_text,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub fn secondary_button(ui: &mut Ui, icon: Option<icons::Icon>, label: &str) -> egui::Response {
+    let pal = palette(ui);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, pal.text);
+    let lead = if icon.is_some() { 36.0 } else { 16.0 };
+    let size = vec2(galley.size().x + lead + 16.0, 34.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let fill = if resp.hovered() {
+        pal.surface_hover
+    } else {
+        pal.surface
+    };
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(pal.radius), fill);
+    if let Some(icon) = icon {
+        let icon_rect =
+            egui::Rect::from_center_size(rect.left_center() + vec2(22.0, 0.0), vec2(14.0, 14.0));
+        icons::paint(ui.painter(), icon_rect, icon, pal.text);
+    }
+    ui.painter().galley(
+        rect.left_center() + vec2(lead, -galley.size().y / 2.0),
+        galley,
+        pal.text,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Large page heading with comfortable space above and below.
+pub fn page_heading(ui: &mut Ui, text: &str, sub: Option<&str>) {
+    ui.add_space(4.0);
+    ui.label(title(text));
+    if let Some(s) = sub {
+        ui.label(muted(ui, s));
+    }
+    ui.add_space(14.0);
+}
+
+pub fn empty_state(ui: &mut Ui, heading: &str, body: &str, out: &mut Vec<Cmd>, show_import: bool) {
+    ui.add_space(ui.available_height() * 0.22);
+    ui.vertical_centered(|ui| {
+        ui.set_max_width(420.0);
+        ui.label(strong(heading).size(palette(ui).heading_size));
+        ui.add_space(6.0);
+        ui.label(muted(ui, body));
+        if show_import {
+            ui.add_space(18.0);
+            ui.horizontal(|ui| {
+                let w = 300.0;
+                ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+                if primary_button(ui, icons::Icon::Plus, &t("import.files")).clicked() {
+                    out.push(Cmd::ImportFiles);
+                }
+                if secondary_button(ui, None, &t("import.folder")).clicked() {
+                    out.push(Cmd::ImportFolder);
+                }
+            });
+            ui.add_space(10.0);
+            ui.label(muted(ui, t("import.drop_hint")));
+        }
+    });
+}
+
+// --- context menu for songs -------------------------------------------------
+
+pub struct MenuCtx<'a> {
+    pub playlist: Option<(i64, &'a [usize])>,
+}
+
+pub fn track_menu(
+    ui: &mut Ui,
+    core: &Core,
+    st: &mut UiState,
+    ids: &[i64],
+    ctx: MenuCtx,
+    out: &mut Vec<Cmd>,
+) {
+    let ids = ids.to_vec();
+    let n = ids.len() as u64;
+    ui.set_min_width(200.0);
+    if ui.button(t("menu.play")).clicked() {
+        out.push(Cmd::PlayIds {
+            ids: ids.clone(),
+            start: 0,
+            name: t("queue.selection"),
+        });
+        ui.close_menu();
+    }
+    if ui.button(t("menu.play_next")).clicked() {
+        out.push(Cmd::PlayNext(ids.clone()));
+        ui.close_menu();
+    }
+    if ui.button(t("menu.add_to_queue")).clicked() {
+        out.push(Cmd::AddToQueue(ids.clone()));
+        ui.close_menu();
+    }
+    ui.separator();
+    ui.menu_button(t("menu.add_to_playlist"), |ui| {
+        if ui.button(t("menu.new_playlist")).clicked() {
+            st.dialog = Some(Dialog::Name(dialogs::NameDialog::new_playlist(ids.clone())));
+            ui.close_menu();
+        }
+        if !core.lib.playlists.is_empty() {
+            ui.separator();
+        }
+        egui::ScrollArea::vertical()
+            .max_height(320.0)
+            .show(ui, |ui| {
+                for p in &core.lib.playlists {
+                    if ui.button(&p.name).clicked() {
+                        out.push(Cmd::AddToPlaylist {
+                            playlist: p.id,
+                            ids: ids.clone(),
+                        });
+                        ui.close_menu();
+                    }
+                }
+            });
+    });
+    ui.menu_button(t("menu.add_to_album"), |ui| {
+        if ui.button(t("menu.new_album")).clicked() {
+            st.dialog = Some(Dialog::Name(dialogs::NameDialog::new_album(ids.clone())));
+            ui.close_menu();
+        }
+        ui.separator();
+        let mut recent: Vec<&crate::library::Album> = core.lib.albums.iter().collect();
+        recent.sort_by_key(|a| std::cmp::Reverse(a.added_at));
+        egui::ScrollArea::vertical()
+            .max_height(320.0)
+            .show(ui, |ui| {
+                for a in recent.into_iter().take(60) {
+                    let label = format!("{}  ·  {}", a.title, a.artist);
+                    if ui.button(label).clicked() {
+                        out.push(Cmd::SetAlbum {
+                            ids: ids.clone(),
+                            album: a.title.clone(),
+                            artist: a.artist.clone(),
+                        });
+                        ui.close_menu();
+                    }
+                }
+            });
+    });
+    if let Some((pl, positions)) = ctx.playlist {
+        if ui.button(t("menu.remove_from_playlist")).clicked() {
+            out.push(Cmd::RemoveFromPlaylist {
+                playlist: pl,
+                positions: positions.to_vec(),
+            });
+            ui.close_menu();
+        }
+        if positions.len() == 1 {
+            let p = positions[0];
+            if p > 0 && ui.button(t("menu.move_up")).clicked() {
+                out.push(Cmd::MoveInPlaylist {
+                    playlist: pl,
+                    from: p,
+                    to: p - 1,
+                });
+                ui.close_menu();
+            }
+            let len = core.lib.playlist(pl).map(|x| x.tracks.len()).unwrap_or(0);
+            if p + 1 < len && ui.button(t("menu.move_down")).clicked() {
+                out.push(Cmd::MoveInPlaylist {
+                    playlist: pl,
+                    from: p,
+                    to: p + 1,
+                });
+                ui.close_menu();
+            }
+        }
+    }
+    ui.separator();
+    let all_liked = ids
+        .iter()
+        .all(|i| core.lib.get(*i).map(|t| t.liked).unwrap_or(false));
+    if ui
+        .button(if all_liked {
+            t("menu.unlike")
+        } else {
+            t("menu.like")
+        })
+        .clicked()
+    {
+        out.push(Cmd::SetLiked(ids.clone(), !all_liked));
+        ui.close_menu();
+    }
+    if n == 1 && ui.button(t("menu.info")).clicked() {
+        out.push(Cmd::Navigate(View::Info(ids[0])));
+        ui.close_menu();
+    }
+    let edit_label = if n == 1 {
+        t("menu.edit")
+    } else {
+        tf("menu.edit_many", &[("count", &n)])
+    };
+    if ui.button(edit_label).clicked() {
+        out.push(Cmd::OpenEdit(ids.clone()));
+        ui.close_menu();
+    }
+    if core.settings.online_lookup && ui.button(t("menu.lookup")).clicked() {
+        out.push(Cmd::Lookup(ids.clone()));
+        ui.close_menu();
+    }
+    if ui.button(t("menu.set_cover")).clicked() {
+        out.push(Cmd::PickCover(ids.clone()));
+        ui.close_menu();
+    }
+    if n == 1 {
+        if ui.button(t("menu.show_file")).clicked() {
+            out.push(Cmd::ShowInFolder(ids[0]));
+            ui.close_menu();
+        }
+        if let Some(tr) = core.lib.get(ids[0]) {
+            if !tr.source_url.is_empty() && ui.button(t("menu.open_source")).clicked() {
+                out.push(Cmd::OpenUrl(tr.source_url.clone()));
+                ui.close_menu();
+            }
+        }
+    }
+    ui.separator();
+    if ui
+        .button(RichText::new(tn("menu.remove", n)).color(palette(ui).danger))
+        .clicked()
+    {
+        st.dialog = Some(Dialog::Confirm {
+            text: tn("confirm.remove", n),
+            ok_label: t("confirm.remove_ok"),
+            cmd: Cmd::Remove(ids.clone()),
+        });
+        ui.close_menu();
+    }
+}
+
+/// Top-level layout.
+pub fn draw(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
+    let pal = palette_ctx(ctx);
+    st.covers.begin_frame(ctx);
+
+    egui::TopBottomPanel::top("header")
+        .exact_height(76.0)
+        .frame(
+            egui::Frame::new()
+                .fill(pal.header)
+                .inner_margin(egui::Margin::symmetric(16, 10))
+                .stroke(egui::Stroke::NONE),
+        )
+        .show(ctx, |ui| header::show(ui, core, st, out));
+
+    egui::SidePanel::left("sidebar")
+        .exact_width(228.0)
+        .resizable(false)
+        .frame(
+            egui::Frame::new()
+                .fill(pal.sidebar)
+                .inner_margin(egui::Margin {
+                    left: 12,
+                    right: 12,
+                    top: 14,
+                    bottom: 12,
+                }),
+        )
+        .show(ctx, |ui| sidebar::show(ui, core, st, out));
+
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::new()
+                .fill(pal.background)
+                .inner_margin(egui::Margin {
+                    left: 28,
+                    right: 20,
+                    top: 20,
+                    bottom: 8,
+                }),
+        )
+        .show(ctx, |ui| {
+            let view = st.view.clone();
+            match view {
+                View::Albums => albums::grid_page(ui, core, st, out),
+                View::Album(key) => albums::album_page(ui, core, st, out, &key),
+                View::Artists => albums::artists_page(ui, core, st, out),
+                View::Artist(name) => albums::artist_page(ui, core, st, out, &name),
+                View::Songs | View::NoAlbum | View::Recent | View::MostPlayed | View::Liked => {
+                    songs::list_page(ui, core, st, out, &view)
+                }
+                View::Playlist(id) => songs::playlist_page(ui, core, st, out, id),
+                View::Search => songs::search_page(ui, core, st, out),
+                View::Queue => queue_view::show(ui, core, st, out),
+                View::Info(id) => info::show(ui, core, st, out, id),
+                View::Settings => settings_view::show(ui, core, st, out),
+            }
+        });
+
+    dialogs::show(ctx, core, st, out);
+    show_toasts(ctx, st);
+}
+
+fn show_toasts(ctx: &egui::Context, st: &mut UiState) {
+    st.toasts
+        .retain(|(_, at)| at.elapsed() < Duration::from_secs(5));
+    if st.toasts.is_empty() {
+        return;
+    }
+    let pal = palette_ctx(ctx);
+    egui::Area::new(Id::new("toasts"))
+        .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, -20.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            ui.with_layout(Layout::bottom_up(Align::Max), |ui| {
+                for (text, _) in st.toasts.iter().rev().take(4) {
+                    egui::Frame::new()
+                        .fill(pal.surface)
+                        .stroke(egui::Stroke::new(1.0_f32, pal.border))
+                        .corner_radius(CornerRadius::same(pal.radius))
+                        .inner_margin(egui::Margin::symmetric(14, 10))
+                        .show(ui, |ui| {
+                            ui.set_max_width(360.0);
+                            ui.label(text);
+                        });
+                    ui.add_space(6.0);
+                }
+            });
+        });
+    ctx.request_repaint_after(Duration::from_millis(500));
+}
