@@ -12,10 +12,10 @@ jobs:
         include:
           - os: ubuntu-latest
             name: linux-x86_64
-            exe: slopplayer
+            exe: tetplayer
           - os: windows-latest
             name: windows-x86_64
-            exe: slopplayer.exe
+            exe: tetplayer.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -42,13 +42,13 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          dir=slopplayer-${{ matrix.name }}
+          dir=tetplayer-${{ matrix.name }}
           mkdir -p "$dir"
           cp target/release/${{ matrix.exe }} "$dir/"
           cp -r locales themes plugins README.md LICENSE "$dir/"
-          if [ "$RUNNER_OS" = "Linux" ]; then cp packaging/slopplayer.desktop "$dir/"; fi
+          if [ "$RUNNER_OS" = "Linux" ]; then cp packaging/tetplayer.desktop "$dir/"; fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: slopplayer-${{ matrix.name }}
-          path: slopplayer-${{ matrix.name }}
+          name: tetplayer-${{ matrix.name }}
+          path: tetplayer-${{ matrix.name }}
