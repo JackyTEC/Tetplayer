@@ -139,6 +139,25 @@ impl JsRuntime {
     }
 }
 
+/// yt-dlp's full output from the last failed run, kept so it can be copied
+/// into a bug report.
+pub fn log_path() -> PathBuf {
+    crate::paths::data_dir().join("yt-dlp.log")
+}
+
+/// Saves yt-dlp's output after a failure, with the proxy address (which can
+/// hold a password) taken out.
+fn save_log(what: &str, stderr: &str) {
+    let mut text = format!("{what}\n\n{stderr}");
+    let proxy = crate::metadata::online::proxy();
+    if !proxy.is_empty() {
+        text = text.replace(&proxy, "<proxy>");
+    }
+    if let Err(e) = std::fs::write(log_path(), text) {
+        log::warn!("Could not save the yt-dlp log: {e}");
+    }
+}
+
 /// True for YouTube and YouTube Music links.
 pub fn is_youtube(url: &str) -> bool {
     let host = url
@@ -381,6 +400,7 @@ pub fn fetch_info(tools: &Tools, url: &str) -> Result<VideoInfo, String> {
     let stderr = String::from_utf8_lossy(&out.stderr);
     log_warnings(&stderr);
     if !out.status.success() {
+        save_log(&format!("Getting details for {url}"), &stderr);
         return Err(last_error(&stderr));
     }
     let v: serde_json::Value = serde_json::from_slice(&out.stdout)
@@ -593,7 +613,9 @@ fn run_download(
     let mut c = command(ytdlp);
     common_args(&mut c, tools);
     if fresh {
-        c.arg("--rm-cache-dir");
+        // Second try: clear cached signatures, avoid IPv6 (YouTube is
+        // stricter with it) and keep the full output for the log.
+        c.args(["--rm-cache-dir", "--force-ipv4", "--verbose"]);
     }
     c.args(["--newline", "--quiet", "--progress", "--no-mtime"]);
     c.args([
@@ -662,7 +684,11 @@ fn run_download(
     log_warnings(&stderr);
     match status {
         Some(Ok(s)) if s.success() => {}
-        Some(Ok(_)) => return Err(last_error(&stderr)),
+        Some(Ok(_)) => {
+            let attempt = if fresh { "second try" } else { "first try" };
+            save_log(&format!("Downloading {} ({attempt})", req.url), &stderr);
+            return Err(last_error(&stderr));
+        }
         Some(Err(e)) => return Err(e.to_string()),
         None => return Err("cancelled".into()),
     }

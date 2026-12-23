@@ -415,6 +415,8 @@ forbidden_no_js = "yt-dlp needs Deno to sign YouTube's download links. Download 
 forbidden_hint = "Tetplayer updated yt-dlp and tried again. If this keeps happening, wait a few minutes or try another network. Sites like YouTube sometimes block an address for a while."
 retrying = "The first try was refused. Updated yt-dlp and trying again."
 retrying_short = "Trying again…"
+copy_log = "Copy yt-dlp log"
+log_copied = "Copied. Paste it into a bug report or a message."
 from_playlist = "from the playlist {name}"
 
 [download.note]

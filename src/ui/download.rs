@@ -629,6 +629,25 @@ fn accent_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// Copies yt-dlp's full output from the failed run, for a bug report.
+fn log_button(ui: &mut egui::Ui) {
+    let Ok(log) = std::fs::read_to_string(crate::ytdlp::log_path()) else {
+        return;
+    };
+    let copied_id = egui::Id::new("dl-log-copied");
+    let copied: bool = ui.data(|d| d.get_temp(copied_id)).unwrap_or(false);
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        if ui.button(t("download.copy_log")).clicked() {
+            ui.ctx().copy_text(log);
+            ui.data_mut(|d| d.insert_temp(copied_id, true));
+        }
+        if copied {
+            ui.label(muted(ui, t("download.log_copied")));
+        }
+    });
+}
+
 /// Button that downloads Deno, with a spinner while it runs. `small` for
 /// use inside a line of text.
 fn deno_button(ui: &mut egui::Ui, core: &Core, out: &mut Vec<Cmd>, small: bool) {
@@ -663,6 +682,9 @@ pub fn show(ui: &mut egui::Ui, core: &Core, f: &mut DownloadForm, out: &mut Vec<
     let pal = palette(ui);
     let mut keep = true;
     let state = &core.download;
+    if !matches!(state, State::Failed(_)) {
+        ui.data_mut(|d| d.remove::<bool>(egui::Id::new("dl-log-copied")));
+    }
 
     if core.tools.ytdlp.is_none() {
         ui.label(strong(t("download.need_ytdlp")));
@@ -774,6 +796,7 @@ pub fn show(ui: &mut egui::Ui, core: &Core, f: &mut DownloadForm, out: &mut Vec<
             } else {
                 ui.add(egui::Label::new(muted(ui, t("download.failed_hint"))).wrap());
             }
+            log_button(ui);
             footer(ui, |_| {}, &mut keep);
         }
         State::Downloading {
