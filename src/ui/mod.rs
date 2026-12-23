@@ -419,6 +419,15 @@ pub fn paint_cover(
     }
 }
 
+/// Stops a scroll area inside another one from passing the wheel on to the
+/// outer one once it reaches its top or bottom.
+pub fn hold_scroll<R>(ui: &Ui, area: &egui::scroll_area::ScrollAreaOutput<R>) {
+    let scrolls = area.content_size.y > area.inner_rect.height() + 1.0;
+    if scrolls && ui.rect_contains_pointer(area.inner_rect) {
+        ui.ctx().input_mut(|i| i.smooth_scroll_delta.y = 0.0);
+    }
+}
+
 /// Filled accent button used for the main action on a page.
 pub fn primary_button(ui: &mut Ui, icon: icons::Icon, label: &str) -> egui::Response {
     let pal = palette(ui);

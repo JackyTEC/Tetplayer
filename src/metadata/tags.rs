@@ -8,8 +8,12 @@
 //! |----------|----------------------|--------------------------|----------------------------------|----------|
 //! | Link     | `WOAS` + TXXX `PURL` | `PURL`                   | `----:com.apple.iTunes:PURL`     | `PURL`   |
 //! | Channel  | TXXX `UPLOADER`      | `UPLOADER`               | `----:com.apple.iTunes:UPLOADER` | `UPLOADER` |
+//! | Added    | TXXX `DATE_ADDED`    | `DATE_ADDED`             | `----:com.apple.iTunes:DATE_ADDED` | `DATE_ADDED` |
 //!
 //! `PURL` is what yt-dlp writes, so files from either tool read the same.
+//! `DATE_ADDED` is when the song first came into Tetplayer, as UTC in
+//! ISO 8601 (`2026-12-22T07:12:00Z`), so it survives moving the file or
+//! starting a new library.
 
 use lofty::config::WriteOptions;
 use lofty::id3::v2::Id3v2Tag;
@@ -45,11 +49,18 @@ fn put(tag: &mut Tag, key: ItemKey, value: &str) {
     }
 }
 
-/// Reads the link and channel from the extra fields, if present.
-/// Returns (url, uploader).
-pub fn read_extras(tag: &Tag) -> (Option<String>, Option<String>) {
-    let mut url = None;
-    let mut uploader = None;
+/// Extra fields found in a file.
+#[derive(Default)]
+pub struct Found {
+    pub url: Option<String>,
+    pub uploader: Option<String>,
+    /// Unix seconds.
+    pub added: Option<i64>,
+}
+
+/// Reads the link, channel and date added from the extra fields, if present.
+pub fn read_extras(tag: &Tag) -> Found {
+    let mut found = Found::default();
     for item in tag.items() {
         let key = match item.key() {
             ItemKey::Unknown(k) => k.rsplit(':').next().unwrap_or(k).to_uppercase(),
@@ -64,12 +75,65 @@ pub fn read_extras(tag: &Tag) -> (Option<String>, Option<String>) {
             continue;
         }
         match key.as_str() {
-            "PURL" | "URL" | "WEBPAGE_URL" if url.is_none() => url = Some(value),
-            "UPLOADER" | "CHANNEL" if uploader.is_none() => uploader = Some(value),
+            "PURL" | "URL" | "WEBPAGE_URL" if found.url.is_none() => found.url = Some(value),
+            "UPLOADER" | "CHANNEL" if found.uploader.is_none() => found.uploader = Some(value),
+            "DATE_ADDED" if found.added.is_none() => found.added = parse_time(&value),
             _ => {}
         }
     }
-    (url, uploader)
+    found
+}
+
+/// Formats Unix seconds as `2026-12-22T07:12:00Z`.
+pub fn format_time(ts: i64) -> String {
+    let days = ts.div_euclid(86_400);
+    let secs = ts.rem_euclid(86_400);
+    // Days to a civil date (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    )
+}
+
+/// Reads `2026-12-22T07:12:00Z`, `2026-12-22 07:12:00` or `2026-12-22`
+/// (taken as UTC) back into Unix seconds.
+pub fn parse_time(s: &str) -> Option<i64> {
+    let s = s.trim().trim_end_matches('Z');
+    let (date, time) = match s.split_once(['T', ' ']) {
+        Some((d, t)) => (d, t),
+        None => (s, "00:00:00"),
+    };
+    let mut d = date.split('-').map(|p| p.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&day) || d.next().is_some() {
+        return None;
+    }
+    let mut t = time
+        .split(':')
+        .map(|p| p.split('.').next()?.parse::<i64>().ok());
+    let hh = t.next().flatten().unwrap_or(0);
+    let mm = t.next().flatten().unwrap_or(0);
+    let ss = t.next().flatten().unwrap_or(0);
+    // Civil date to days.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
 }
 
 /// What to write besides the editable fields.
@@ -114,20 +178,29 @@ pub fn write(t: &Track, extras: Extras) -> Result<(), String> {
         None => tag.remove_disk(),
     }
 
-    if extras.source {
-        if tt == TagType::Id3v2 {
-            // WOAS is the standard frame; many tools also look for TXXX:PURL.
-            tag.remove_key(&ItemKey::AudioSourceUrl);
-            if !t.source_url.is_empty() {
-                tag.insert(TagItem::new(
-                    ItemKey::AudioSourceUrl,
-                    ItemValue::Locator(t.source_url.clone()),
-                ));
-            }
+    if extras.source && tt == TagType::Id3v2 {
+        // WOAS is the standard frame; many tools also look for TXXX:PURL.
+        tag.remove_key(&ItemKey::AudioSourceUrl);
+        if !t.source_url.is_empty() {
+            tag.insert(TagItem::new(
+                ItemKey::AudioSourceUrl,
+                ItemValue::Locator(t.source_url.clone()),
+            ));
         }
-        if tt == TagType::Ape {
-            put(tag, custom_key(tt, "PURL"), &t.source_url);
-            put(tag, custom_key(tt, "UPLOADER"), &t.source_uploader);
+    }
+
+    // Free-form fields, written in each format's own way below.
+    let mut custom: Vec<(&str, String)> = Vec::new();
+    if extras.source {
+        custom.push(("PURL", t.source_url.trim().to_string()));
+        custom.push(("UPLOADER", t.source_uploader.trim().to_string()));
+    }
+    if t.added_at > 0 {
+        custom.push(("DATE_ADDED", format_time(t.added_at)));
+    }
+    if tt == TagType::Ape {
+        for (name, value) in &custom {
+            put(tag, custom_key(tt, name), value);
         }
     }
 
@@ -146,45 +219,45 @@ pub fn write(t: &Track, extras: Extras) -> Result<(), String> {
         ));
     }
 
-    if tt == TagType::Id3v2 && extras.source {
+    if tt == TagType::Id3v2 && !custom.is_empty() {
         // The generic tag cannot express TXXX frames, so finish in ID3v2 terms.
         let mut id3: Id3v2Tag = tag.clone().into();
-        for (desc, value) in [("PURL", &t.source_url), ("UPLOADER", &t.source_uploader)] {
-            if value.trim().is_empty() {
+        for (desc, value) in custom {
+            if value.is_empty() {
                 id3.remove_user_text(desc);
             } else {
-                id3.insert_user_text(desc.to_string(), value.trim().to_string());
+                id3.insert_user_text(desc.to_string(), value);
             }
         }
         return id3
             .save_to_path(&t.path, WriteOptions::default())
             .map_err(|e| e.to_string());
     }
-    if tt == TagType::VorbisComments && extras.source {
+    if tt == TagType::VorbisComments && !custom.is_empty() {
         use lofty::ogg::VorbisComments;
         let mut vc: VorbisComments = tag.clone().into();
-        for (key, value) in [("PURL", &t.source_url), ("UPLOADER", &t.source_uploader)] {
+        for (key, value) in custom {
             let _ = vc.remove(key).count();
-            if !value.trim().is_empty() {
-                vc.insert(key.to_string(), value.trim().to_string());
+            if !value.is_empty() {
+                vc.insert(key.to_string(), value);
             }
         }
         return vc
             .save_to_path(&t.path, WriteOptions::default())
             .map_err(|e| e.to_string());
     }
-    if tt == TagType::Mp4Ilst && extras.source {
+    if tt == TagType::Mp4Ilst && !custom.is_empty() {
         // Same for MP4 freeform atoms.
         use lofty::mp4::{Atom, AtomData, AtomIdent, Ilst};
         let mut ilst: Ilst = tag.clone().into();
-        for (name, value) in [("PURL", &t.source_url), ("UPLOADER", &t.source_uploader)] {
+        for (name, value) in custom {
             let ident = AtomIdent::Freeform {
                 mean: "com.apple.iTunes".into(),
                 name: name.into(),
             };
             let _ = ilst.remove(&ident).count();
-            if !value.trim().is_empty() {
-                ilst.insert(Atom::new(ident, AtomData::UTF8(value.trim().to_string())));
+            if !value.is_empty() {
+                ilst.insert(Atom::new(ident, AtomData::UTF8(value)));
             }
         }
         return ilst
@@ -232,6 +305,7 @@ mod tests {
                 track_no: Some(3),
                 source_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".into(),
                 source_uploader: "Some Channel".into(),
+                added_at: 1_700_000_000,
                 ..Default::default()
             };
             let jpeg = std::fs::read(Path::new(&dir).join("cover.jpg")).unwrap();
@@ -255,7 +329,21 @@ mod tests {
             assert_eq!(g.year, t.year, "{name}");
             assert_eq!(g.source_url, t.source_url, "{name}");
             assert_eq!(g.source_uploader, t.source_uploader, "{name}");
+            assert_eq!(g.added_at, t.added_at, "{name}");
             assert!(r.cover.is_some(), "{name}");
         }
+    }
+
+    #[test]
+    fn dates() {
+        for ts in [0, 951_782_400, 1_700_000_000, 1_798_528_320, 4_102_444_799] {
+            assert_eq!(parse_time(&format_time(ts)), Some(ts), "{ts}");
+        }
+        assert_eq!(format_time(1_798_528_320), "2026-12-29T07:12:00Z");
+        assert_eq!(parse_time("2026-12-29"), Some(1_798_502_400));
+        assert_eq!(parse_time("2026-12-29 07:12:00"), Some(1_798_528_320));
+        assert_eq!(parse_time("2026-12-29T07:12:00.123Z"), Some(1_798_528_320));
+        assert_eq!(parse_time("yesterday"), None);
+        assert_eq!(parse_time("2026-13-01"), None);
     }
 }

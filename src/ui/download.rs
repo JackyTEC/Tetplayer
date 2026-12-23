@@ -11,7 +11,10 @@ use crate::library::Track;
 use crate::metadata::source;
 use crate::ytdlp::{Format, Request, State, VideoInfo};
 
-const EDITOR: f32 = 260.0;
+/// Size of the cover preview in the dialog.
+const PREVIEW: f32 = 260.0;
+/// Size of the picture in the adjust window.
+const ADJUST: f32 = 460.0;
 const FIELD_W: f32 = 330.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,6 +57,8 @@ pub struct DownloadForm {
     /// Crop square in image pixels: (x, y, side).
     crop: (f32, f32, f32),
     drag: Option<(Drag, (f32, f32, f32))>,
+    /// Set while the adjust window is open: the crop to go back to on Cancel.
+    adjusting: Option<(f32, f32, f32)>,
     format: Option<Format>,
     lookup_after: bool,
 }
@@ -70,6 +75,7 @@ impl DownloadForm {
             picture: None,
             crop: (0.0, 0.0, 1.0),
             drag: None,
+            adjusting: None,
             format: None,
             lookup_after: true,
         }
@@ -103,7 +109,14 @@ impl DownloadForm {
             tex,
         });
         self.cover = CoverMode::Crop;
+        // A picture of your own rarely has its subject in the middle.
+        self.adjusting = (!from_video).then_some(self.crop);
         true
+    }
+
+    /// True while the adjust window is open, so Escape closes only that.
+    pub fn adjusting(&self) -> bool {
+        self.adjusting.is_some()
     }
 
     /// Suggests values for every field from what yt-dlp returned.
@@ -302,9 +315,9 @@ fn segmented<T: PartialEq + Copy>(
 }
 
 /// Shows the picture with a square you can move and resize.
-fn crop_editor(ui: &mut egui::Ui, f: &mut DownloadForm) {
+fn crop_editor(ui: &mut egui::Ui, f: &mut DownloadForm, size: f32) {
     let pal = palette(ui);
-    let (area, resp) = ui.allocate_exact_size(vec2(EDITOR, EDITOR), Sense::click_and_drag());
+    let (area, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click_and_drag());
     ui.painter()
         .rect_filled(area, CornerRadius::same(pal.radius), pal.surface);
     let Some(p) = &f.picture else {
@@ -318,18 +331,9 @@ fn crop_editor(ui: &mut egui::Ui, f: &mut DownloadForm) {
         return;
     };
     let (w, h) = (p.size[0] as f32, p.size[1] as f32);
-    let scale = (EDITOR / w).min(EDITOR / h);
+    let scale = (size / w).min(size / h);
     let img = Rect::from_center_size(area.center(), vec2(w * scale, h * scale));
-    if f.cover == CoverMode::None {
-        egui::Image::new((p.tex.id(), img.size()))
-            .tint(Color32::from_white_alpha(70))
-            .paint_at(ui, img);
-        return;
-    }
     egui::Image::new((p.tex.id(), img.size())).paint_at(ui, img);
-    if f.cover != CoverMode::Crop {
-        return;
-    }
 
     let to_screen = |(x, y, s): (f32, f32, f32)| {
         Rect::from_min_size(
@@ -338,7 +342,7 @@ fn crop_editor(ui: &mut egui::Ui, f: &mut DownloadForm) {
         )
     };
     let sq = to_screen(f.crop);
-    let handle = 9.0;
+    let handle = 11.0;
     let corners = [
         sq.left_top(),
         sq.right_top(),
@@ -456,6 +460,7 @@ fn crop_editor(ui: &mut egui::Ui, f: &mut DownloadForm) {
         0.0,
         shade,
     );
+    let painter = ui.painter().with_clip_rect(area.expand(handle));
     painter.rect_stroke(
         sq,
         0.0,
@@ -474,6 +479,154 @@ fn crop_editor(ui: &mut egui::Ui, f: &mut DownloadForm) {
             Color32::WHITE,
         );
     }
+}
+
+/// Shows the cover as it will be saved. Returns the response so a click can
+/// open the adjust window.
+fn cover_preview(ui: &mut egui::Ui, f: &DownloadForm) -> egui::Response {
+    let pal = palette(ui);
+    let clickable = f.cover == CoverMode::Crop && f.picture.is_some();
+    let sense = if clickable {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (area, resp) = ui.allocate_exact_size(vec2(PREVIEW, PREVIEW), sense);
+    let radius = CornerRadius::same(pal.radius);
+    ui.painter().rect_filled(area, radius, pal.surface);
+    let empty = |ui: &mut egui::Ui| {
+        ui.painter().text(
+            area.center(),
+            egui::Align2::CENTER_CENTER,
+            t("download.no_cover"),
+            egui::TextStyle::Body.resolve(ui.style()),
+            pal.text_muted,
+        );
+    };
+    let Some(p) = &f.picture else {
+        empty(ui);
+        return resp;
+    };
+    let (w, h) = (p.size[0] as f32, p.size[1] as f32);
+    match f.cover {
+        CoverMode::None => empty(ui),
+        CoverMode::Whole => {
+            let scale = (PREVIEW / w).min(PREVIEW / h);
+            let img = Rect::from_center_size(area.center(), vec2(w * scale, h * scale));
+            egui::Image::new((p.tex.id(), img.size())).paint_at(ui, img);
+        }
+        CoverMode::Crop => {
+            let (x, y, s) = f.crop;
+            let uv = Rect::from_min_max(pos2(x / w, y / h), pos2((x + s) / w, (y + s) / h));
+            egui::Image::new((p.tex.id(), area.size()))
+                .uv(uv)
+                .corner_radius(radius)
+                .paint_at(ui, area);
+            if resp.hovered() {
+                ui.painter()
+                    .rect_filled(area, radius, Color32::from_black_alpha(90));
+                ui.painter().text(
+                    area.center(),
+                    egui::Align2::CENTER_CENTER,
+                    t("download.adjust"),
+                    egui::TextStyle::Button.resolve(ui.style()),
+                    Color32::WHITE,
+                );
+            }
+        }
+    }
+    if clickable {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+/// Window in the middle of the screen for moving and resizing the square.
+fn adjust_window(ctx: &egui::Context, f: &mut DownloadForm) {
+    let Some(before) = f.adjusting else {
+        return;
+    };
+    let id = egui::Id::new("dl-adjust");
+    // A button left focused under the modal makes egui move focus, which
+    // scrolls the dialog behind it.
+    ctx.memory_mut(|m| {
+        if let Some(focused) = m.focused() {
+            m.surrender_focus(focused);
+        }
+    });
+    // Keep it above the download window, which shares its layer order.
+    ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, id));
+    let mut done = None;
+    egui::Modal::new(id)
+        .frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(20)))
+        .show(ctx, |ui| {
+            ui.set_width(ADJUST);
+            ui.label(strong(t("download.adjust_title")));
+            ui.add_space(2.0);
+            ui.label(muted(ui, t("download.crop_hint")).text_style(egui::TextStyle::Small));
+            ui.add_space(12.0);
+            crop_editor(ui, f, ADJUST);
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                if secondary_button(ui, None, &t("download.adjust_reset")).clicked() {
+                    if let Some(p) = &f.picture {
+                        let (w, h) = (p.size[0], p.size[1]);
+                        let side = w.min(h);
+                        f.crop = (
+                            ((w - side) / 2) as f32,
+                            ((h - side) / 2) as f32,
+                            side as f32,
+                        );
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if accent_button(ui, &t("download.adjust_done")).clicked() {
+                        done = Some(true);
+                    }
+                    if secondary_button(ui, None, &t("common.cancel")).clicked() {
+                        done = Some(false);
+                    }
+                });
+            });
+        });
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        done = Some(false);
+    }
+    if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+        done = Some(true);
+    }
+    match done {
+        Some(true) => f.adjusting = None,
+        Some(false) => {
+            f.crop = before;
+            f.adjusting = None;
+        }
+        None => {}
+    }
+    if done.is_some() {
+        f.drag = None;
+    }
+}
+
+/// Text-only version of the main action button.
+fn accent_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let pal = palette(ui);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, pal.accent_text);
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 36.0, 34.0), Sense::click());
+    let fill = if resp.hovered() {
+        pal.accent.gamma_multiply(0.9)
+    } else {
+        pal.accent
+    };
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(pal.radius), fill);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, pal.accent_text);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Returns false when the dialog should close.
@@ -633,12 +786,18 @@ pub fn show(ui: &mut egui::Ui, core: &Core, f: &mut DownloadForm, out: &mut Vec<
 /// Bottom row: the main action on the far right, Close to its left.
 fn footer(ui: &mut egui::Ui, main: impl FnOnce(&mut egui::Ui), keep: &mut bool) {
     ui.add_space(16.0);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        main(ui);
-        if secondary_button(ui, None, &t("common.close")).clicked() {
-            *keep = false;
-        }
-    });
+    // A fixed-height row; a bare layout would stretch to the window's height.
+    let row = vec2(ui.available_width(), 34.0);
+    ui.allocate_ui_with_layout(
+        row,
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            main(ui);
+            if secondary_button(ui, None, &t("common.close")).clicked() {
+                *keep = false;
+            }
+        },
+    );
 }
 
 fn review(
@@ -674,9 +833,11 @@ fn review(
     ui.horizontal_top(|ui| {
         // Cover
         ui.vertical(|ui| {
-            ui.set_width(EDITOR);
+            ui.set_width(PREVIEW);
             section(ui, &t("download.cover"));
-            crop_editor(ui, f);
+            if cover_preview(ui, f).clicked() {
+                f.adjusting = Some(f.crop);
+            }
             ui.add_space(8.0);
             let has_pic = f.picture.is_some();
             let mut mode = f.cover;
@@ -705,18 +866,21 @@ fn review(
                 ],
             );
             f.cover = mode;
-            ui.add_space(4.0);
-            if ui.button(t("download.other_picture")).clicked() {
-                out.push(Cmd::PickDownloadCover);
-            }
-            if f.cover == CoverMode::Crop && has_pic {
-                ui.add(
-                    egui::Label::new(
-                        muted(ui, t("download.crop_hint")).text_style(egui::TextStyle::Small),
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        f.cover == CoverMode::Crop && has_pic,
+                        egui::Button::new(t("download.adjust")),
                     )
-                    .wrap(),
-                );
-            }
+                    .clicked()
+                {
+                    f.adjusting = Some(f.crop);
+                }
+                if ui.button(t("download.other_picture")).clicked() {
+                    out.push(Cmd::PickDownloadCover);
+                }
+            });
         });
         ui.add_space(24.0);
 
@@ -743,17 +907,19 @@ fn review(
                         ui.add_enabled_ui(c.on, |ui| {
                             ui.set_width(FIELD_W);
                             if c.field == "comment" {
-                                egui::ScrollArea::vertical()
+                                let area = egui::ScrollArea::vertical()
                                     .id_salt("dl-comment")
-                                    .max_height(84.0)
+                                    .min_scrolled_height(160.0)
+                                    .max_height(220.0)
                                     .show(ui, |ui| {
                                         ui.add(
                                             egui::TextEdit::multiline(&mut c.value)
                                                 .margin(super::FIELD_MARGIN)
                                                 .desired_width(FIELD_W - 12.0)
-                                                .desired_rows(3),
+                                                .desired_rows(8),
                                         );
                                     });
+                                super::hold_scroll(ui, &area);
                             } else {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut c.value)
@@ -887,4 +1053,5 @@ fn review(
     if go {
         out.push(Cmd::StartDownload(Box::new(f.request(core, info, format))));
     }
+    adjust_window(ui.ctx(), f);
 }

@@ -100,6 +100,18 @@ pub fn read(path: &Path) -> ReadResult {
             .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
+        // Without a date in the file, the best guess at when the song
+        // arrived is when the file was created on this computer.
+        if let Some(created) = md
+            .created()
+            .ok()
+            .and_then(|c| c.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .filter(|&c| c > 0 && c < t.added_at)
+        {
+            t.added_at = created;
+            t.origins.insert("added_at".into(), "file".into());
+        }
     }
 
     if let Some(p) = crate::player::source::probe(path) {
@@ -217,12 +229,16 @@ pub fn read(path: &Path) -> ReadResult {
                         t.musicbrainz_id = id.to_string();
                     }
                 }
-                let (url, uploader) = tags::read_extras(tag);
-                if let Some(u) = url {
+                let found = tags::read_extras(tag);
+                if let Some(ts) = found.added {
+                    t.added_at = ts;
+                    t.origins.insert("added_at".into(), origin::TAGS.into());
+                }
+                if let Some(u) = found.url {
                     // A dedicated link field beats a URL found in a comment.
                     urls.insert(0, u);
                 }
-                if let Some(up) = uploader {
+                if let Some(up) = found.uploader {
                     if t.source_uploader.is_empty() {
                         t.source_uploader = up;
                         t.origins

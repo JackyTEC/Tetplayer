@@ -359,7 +359,15 @@ fn body(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>, tr: &Tra
                 tr.tag_formats.clone()
             },
         );
-        row(ui, &t("info.added"), fmt_date(tr.added_at));
+        ui.label(muted(ui, t("info.added")));
+        let note = match tr.origins.get("added_at").map(String::as_str) {
+            Some(crate::library::track::origin::TAGS) => t("info.added_tag"),
+            Some("file") => t("info.added_created"),
+            _ => t("info.added_import"),
+        };
+        ui.add(egui::Label::new(fmt_date(tr.added_at)).wrap())
+            .on_hover_text(note);
+        ui.end_row();
     });
 
     section(ui, &t("info.listening"), "info-listening", |ui| {

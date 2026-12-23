@@ -277,19 +277,35 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
             }
         }
         Dialog::Download(mut f) => {
+            // Escape closes the adjust window first, not the whole dialog.
+            if f.adjusting() {
+                keep = true;
+            }
             let max_h = (ctx.screen_rect().height() - 120.0).max(240.0);
+            // Small while asking for a link; full width once there is
+            // something to review.
+            let wide = matches!(core.download, crate::ytdlp::State::Ready(_));
+            let width = if wide { 800.0 } else { 560.0 };
             window(&t("download.title"))
+                .id(egui::Id::new(("download-window", wide)))
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .auto_sized()
-                .min_width(800.0)
-                .max_width(800.0)
+                .min_width(width)
+                .max_width(width)
                 .show(ctx, |ui| {
+                    // A bar with its own lane, so it never sits over buttons.
+                    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+                    ui.spacing_mut().scroll.bar_outer_margin = 4.0;
+                    let lane = {
+                        let s = &ui.spacing().scroll;
+                        s.bar_inner_margin + s.bar_width + s.bar_outer_margin
+                    };
                     egui::ScrollArea::vertical()
                         .max_height(max_h)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
-                            ui.set_width(780.0);
+                            ui.set_width(width - 20.0 - lane);
                             if !super::download::show(ui, core, &mut f, out) {
                                 keep = false;
                             }

@@ -340,7 +340,7 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                     .corner_radius(egui::CornerRadius::same(palette(ui).radius))
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-                        egui::ScrollArea::vertical()
+                        let area = egui::ScrollArea::vertical()
                             .max_height(220.0)
                             .stick_to_bottom(true)
                             .show(ui, |ui| {
@@ -351,6 +351,7 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                                     ui.label(RichText::new(line).monospace());
                                 }
                             });
+                        super::hold_scroll(ui, &area);
                     });
             }
 

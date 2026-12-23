@@ -107,13 +107,22 @@ album, the playlist's name and channel become the album and album artist, and
 the video's place in it becomes the track number.
 
 The cover starts as the video thumbnail, or use any picture of your own.
-Drag the square to choose what part is used and drag its corners to resize
-it, or keep the whole picture.
+Press Adjust (or click the cover) to choose which square of it is used, or
+keep the whole picture.
 
 Everything you chose is written into the file itself: standard tags, the
 front cover, and the video link and channel (as `PURL` and `UPLOADER`, the
 names yt-dlp uses). Copy the file to another computer or player and the
 details go with it.
+
+### Date added
+
+Each song keeps the date it came into Tetplayer in the file, as
+`DATE_ADDED` (for example `2026-12-22T07:12:00Z`). Whenever Tetplayer saves
+details into a file, it writes this field too, so the date survives moving
+the file or starting a new library. Files without it are dated by when they
+were created on your computer. The date is on the song's details page and
+drives Recently added.
 
 - yt-dlp is not bundled. If it is missing, Tetplayer offers to download the
   official build from GitHub into its data folder, and can update it later
