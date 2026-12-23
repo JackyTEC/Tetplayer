@@ -127,6 +127,13 @@ drives Recently added.
 - yt-dlp is not bundled. If it is missing, Tetplayer offers to download the
   official build from GitHub into its data folder, and can update it later
   (Settings → Downloads). You can also point it at your own copy.
+- YouTube downloads also need a JavaScript runtime, which yt-dlp uses to
+  sign YouTube's download links (without one, YouTube refuses most downloads
+  with error 403). There is nothing to install: release builds include
+  [Deno](https://deno.com) in their `tools` folder, and otherwise Tetplayer
+  downloads it by itself the first time you open a YouTube link. Node.js 22+
+  is used instead if you already have it. If a download is still refused,
+  Tetplayer updates yt-dlp and tries once more.
 - With [ffmpeg](https://ffmpeg.org) installed, downloads can be Opus (the
   stream YouTube sends at its best quality) or MP3. Without ffmpeg, the M4A
   stream is saved unchanged. On Windows, Tetplayer can download ffmpeg for

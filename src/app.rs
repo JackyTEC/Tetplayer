@@ -79,6 +79,8 @@ pub struct App {
     /// A finished download, waiting for its import: (file, look up afterwards).
     dl_pending: Option<(PathBuf, bool)>,
     dl_lookup_after: bool,
+    /// Deno is downloaded on its own at most once per run.
+    js_tried: bool,
     /// Tag writes held back because the song is playing right now.
     deferred_writes: std::collections::HashMap<i64, Option<Vec<u8>>>,
 }
@@ -244,6 +246,7 @@ impl App {
             dl_child: Default::default(),
             dl_pending: None,
             dl_lookup_after: false,
+            js_tried: false,
             deferred_writes: Default::default(),
         };
         app.refresh_tools();
@@ -1236,11 +1239,30 @@ impl App {
                 if self.core.download.busy() {
                     return;
                 }
-                self.core.download = crate::ytdlp::State::Fetching;
-                let tools = self.core.tools.clone();
+                // YouTube needs a JavaScript runtime. Rather than make people
+                // find and install one, fetch Deno the first time it is needed.
+                let set_up = self.core.tools.js.is_none()
+                    && crate::ytdlp::is_youtube(&url)
+                    && !self.js_tried;
+                self.js_tried |= set_up;
+                self.core.download = if set_up {
+                    crate::ytdlp::State::SettingUp
+                } else {
+                    crate::ytdlp::State::Fetching
+                };
+                let mut tools = self.core.tools.clone();
+                let custom = self.core.settings.ytdlp_path.clone();
                 let tx = self.dl_tx.clone();
                 let rp = repainter(&self.ctx);
                 std::thread::spawn(move || {
+                    if set_up {
+                        let r = crate::ytdlp::install_deno();
+                        if r.is_ok() {
+                            tools = crate::ytdlp::find(&custom);
+                        }
+                        let _ = tx.send(crate::ytdlp::Msg::JsReady(r));
+                        rp();
+                    }
                     let info = crate::ytdlp::fetch_info(&tools, &url).map(Box::new);
                     let _ = tx.send(crate::ytdlp::Msg::Info(info));
                     rp();
@@ -1259,6 +1281,7 @@ impl App {
                     title,
                     progress: 0.0,
                     converting: false,
+                    retrying: false,
                 };
                 let tools = self.core.tools.clone();
                 let tx = self.dl_tx.clone();
@@ -1313,6 +1336,15 @@ impl App {
             Cmd::PickYtDlp => self.pick("ytdlp", Vec::new()),
             Cmd::PickDownloadFolder => self.pick("dlfolder", Vec::new()),
             Cmd::PickDownloadCover => self.pick("dlcover", Vec::new()),
+            Cmd::InstallDeno => {
+                self.core.tool_busy = Some(t("download.installing_deno"));
+                let tx = self.dl_tx.clone();
+                let rp = repainter(&self.ctx);
+                std::thread::spawn(move || {
+                    let _ = tx.send(crate::ytdlp::Msg::Tool(crate::ytdlp::install_deno()));
+                    rp();
+                });
+            }
             Cmd::InstallFfmpeg => {
                 self.core.tool_busy = Some(t("download.installing_ffmpeg"));
                 let tx = self.dl_tx.clone();
@@ -1350,12 +1382,18 @@ impl App {
                     if let State::Downloading {
                         progress,
                         converting,
+                        retrying,
                         ..
                     } = &mut self.core.download
                     {
                         match p {
                             Progress::Percent(v) => *progress = v,
                             Progress::Converting => *converting = true,
+                            Progress::Retrying => {
+                                *retrying = true;
+                                *progress = 0.0;
+                                *converting = false;
+                            }
                         }
                     }
                 }
@@ -1388,6 +1426,19 @@ impl App {
                     }
                 }
                 Msg::Version(v) => self.core.ytdlp_version = v,
+                Msg::JsReady(r) => {
+                    match r {
+                        Ok(v) => {
+                            log::info!("Set up {v} for YouTube downloads");
+                            self.refresh_tools();
+                        }
+                        // The dialog offers the button again if this failed.
+                        Err(e) => log::warn!("Could not set up Deno: {e}"),
+                    }
+                    if matches!(self.core.download, State::SettingUp) {
+                        self.core.download = State::Fetching;
+                    }
+                }
             }
         }
     }

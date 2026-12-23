@@ -236,6 +236,26 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                         }
                     });
                     ui.end_row();
+                    ui.label(t("settings.js_runtime"));
+                    ui.horizontal_wrapped(|ui| match &core.tools.js {
+                        Some(js) => {
+                            ui.label(muted(ui, format!("{}  {}", js.name(), js.path.display())));
+                        }
+                        None => {
+                            ui.add(egui::Label::new(muted(ui, t("settings.js_missing"))).wrap());
+                            let busy = core.tool_busy.is_some();
+                            if ui
+                                .add_enabled_ui(!busy, |ui| {
+                                    secondary_button(ui, None, &t("download.install_deno"))
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                out.push(Cmd::InstallDeno);
+                            }
+                        }
+                    });
+                    ui.end_row();
                     ui.label("ffmpeg");
                     ui.horizontal_wrapped(|ui| match &core.tools.ffmpeg {
                         Some(p) => {
@@ -327,7 +347,11 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                     ui.add(egui::Label::new(muted(ui, &p.3)).wrap());
                 }
                 if let Some(e) = &p.4 {
-                    ui.label(RichText::new(e).color(palette(ui).danger));
+                    ui.add(
+                        egui::Label::new(RichText::new(e).color(palette(ui).danger))
+                            .wrap()
+                            .selectable(true),
+                    );
                 }
                 ui.add_space(6.0);
             }

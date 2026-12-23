@@ -248,10 +248,13 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
         if let crate::ytdlp::State::Downloading {
             progress,
             converting,
+            retrying,
             ..
         } = &core.download
         {
-            let text = if *converting {
+            let text = if *retrying && *progress == 0.0 {
+                t("download.retrying_short")
+            } else if *converting {
                 t("download.converting")
             } else {
                 format!("{} {:.0}%", t("download.downloading"), progress * 100.0)

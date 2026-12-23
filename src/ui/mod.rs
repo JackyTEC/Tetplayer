@@ -137,6 +137,7 @@ pub enum Cmd {
     PickDownloadFolder,
     PickDownloadCover,
     InstallFfmpeg,
+    InstallDeno,
     ClearDownload,
     OpenDataFolder,
 }
@@ -494,6 +495,28 @@ pub fn page_heading(ui: &mut Ui, text: &str, sub: Option<&str>) {
     ui.add_space(14.0);
 }
 
+/// A row of widgets centred in `ui`. egui lays out left to right, so this
+/// uses the row's width from the last frame and redraws once when it changes.
+pub fn centered_row(ui: &mut Ui, id: impl std::hash::Hash, add: impl FnOnce(&mut Ui)) {
+    let id = ui.id().with(id);
+    let centre = ui.max_rect().center().x;
+    let last: Option<f32> = ui.data(|d| d.get_temp(id));
+    let width = ui
+        .horizontal(|ui| {
+            if let Some(w) = last {
+                ui.add_space((centre - w / 2.0 - ui.cursor().min.x).max(0.0));
+            }
+            let start = ui.cursor().min.x;
+            add(ui);
+            ui.min_rect().max.x - start
+        })
+        .inner;
+    if last.is_none_or(|w| (w - width).abs() > 0.5) {
+        ui.data_mut(|d| d.insert_temp(id, width));
+        ui.ctx().request_discard("centring a row");
+    }
+}
+
 pub fn empty_state(ui: &mut Ui, heading: &str, body: &str, out: &mut Vec<Cmd>, show_import: bool) {
     ui.add_space(ui.available_height() * 0.22);
     ui.vertical_centered(|ui| {
@@ -503,9 +526,7 @@ pub fn empty_state(ui: &mut Ui, heading: &str, body: &str, out: &mut Vec<Cmd>, s
         ui.label(muted(ui, body));
         if show_import {
             ui.add_space(18.0);
-            ui.horizontal(|ui| {
-                let w = 300.0;
-                ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+            centered_row(ui, "empty-import", |ui| {
                 if primary_button(ui, icons::Icon::Plus, &t("import.files")).clicked() {
                     out.push(Cmd::ImportFiles);
                 }
@@ -768,12 +789,18 @@ fn show_toasts(ctx: &egui::Context, st: &mut UiState) {
         return;
     }
     let pal = palette_ctx(ctx);
-    egui::Area::new(Id::new("toasts"))
+    let area = egui::Area::new(Id::new("toasts"))
         .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, -20.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            ui.with_layout(Layout::bottom_up(Align::Max), |ui| {
-                for (text, _) in st.toasts.iter().rev().take(4) {
+            // Top to bottom, newest last so it sits nearest the corner. The
+            // area is anchored by its bottom edge, so it grows upwards.
+            ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                let skip = st.toasts.len().saturating_sub(4);
+                for (i, (text, _)) in st.toasts.iter().skip(skip).enumerate() {
+                    if i > 0 {
+                        ui.add_space(6.0);
+                    }
                     egui::Frame::new()
                         .fill(pal.surface)
                         .stroke(egui::Stroke::new(1.0_f32, pal.border))
@@ -782,12 +809,19 @@ fn show_toasts(ctx: &egui::Context, st: &mut UiState) {
                         .show(ui, |ui| {
                             ui.set_max_width(360.0);
                             ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                                ui.add(egui::Label::new(text).wrap());
+                                // Selectable, so an error can be copied.
+                                ui.add(egui::Label::new(text).wrap().selectable(true));
                             });
                         });
-                    ui.add_space(6.0);
                 }
             });
         });
+    // Keep them while the pointer is over them, so there is time to copy.
+    if ctx.rect_contains_pointer(area.response.layer_id, area.response.rect) {
+        let fresh = std::time::Instant::now() - Duration::from_secs(1);
+        for (_, at) in &mut st.toasts {
+            *at = (*at).max(fresh);
+        }
+    }
     ctx.request_repaint_after(Duration::from_millis(500));
 }

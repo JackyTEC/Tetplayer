@@ -27,10 +27,10 @@ None are GPL.
 link above. If you change Symphonia's own files, those changes must be
 released under MPL-2.0; the rest of Tetplayer is unaffected.
 
-**Not included:** [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) and
-[ffmpeg](https://ffmpeg.org) (LGPL/GPL) are separate programs. Tetplayer runs
-them if they are installed, or downloads yt-dlp when you ask it to. They are
-never built into Tetplayer.
+**Not included:** [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense),
+[ffmpeg](https://ffmpeg.org) (LGPL/GPL) and [Deno](https://deno.com) (MIT)
+are separate programs. Tetplayer runs them if they are installed, or
+downloads them when you ask it to. They are never built into Tetplayer.
 
 ## Full licence texts for a release
 

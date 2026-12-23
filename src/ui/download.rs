@@ -629,6 +629,35 @@ fn accent_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// Button that downloads Deno, with a spinner while it runs. `small` for
+/// use inside a line of text.
+fn deno_button(ui: &mut egui::Ui, core: &Core, out: &mut Vec<Cmd>, small: bool) {
+    let busy = core.tool_busy.is_some();
+    let label = if busy {
+        t("download.installing_deno")
+    } else {
+        t("download.install_deno")
+    };
+    ui.horizontal(|ui| {
+        let clicked = if small {
+            ui.add_enabled(!busy, egui::Button::new(label).small())
+                .clicked()
+        } else {
+            ui.add_enabled_ui(!busy, |ui| {
+                primary_button(ui, super::icons::Icon::Plus, &label)
+            })
+            .inner
+            .clicked()
+        };
+        if clicked {
+            out.push(Cmd::InstallDeno);
+        }
+        if busy {
+            ui.spinner();
+        }
+    });
+}
+
 /// Returns false when the dialog should close.
 pub fn show(ui: &mut egui::Ui, core: &Core, f: &mut DownloadForm, out: &mut Vec<Cmd>) -> bool {
     let pal = palette(ui);
@@ -699,6 +728,15 @@ pub fn show(ui: &mut egui::Ui, core: &Core, f: &mut DownloadForm, out: &mut Vec<
             ui.add(egui::Label::new(muted(ui, t("download.intro"))).wrap());
             footer(ui, |_| {}, &mut keep);
         }
+        State::SettingUp => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(t("download.setting_up"));
+            });
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(muted(ui, t("download.setting_up_hint"))).wrap());
+            footer(ui, |_| {}, &mut keep);
+        }
         State::Fetching => {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -706,24 +744,50 @@ pub fn show(ui: &mut egui::Ui, core: &Core, f: &mut DownloadForm, out: &mut Vec<
             });
             footer(ui, |_| {}, &mut keep);
         }
+        State::Failed(e) if e == "playlist" => {
+            ui.add(
+                egui::Label::new(RichText::new(t("download.playlist")).color(pal.danger)).wrap(),
+            );
+            footer(ui, |_| {}, &mut keep);
+        }
         State::Failed(e) => {
-            let text = if e == "playlist" {
-                t("download.playlist")
+            let forbidden = crate::ytdlp::is_forbidden(e);
+            if forbidden {
+                ui.label(strong(t("download.forbidden")));
+                ui.add_space(4.0);
+            }
+            // Selectable, so the error can be copied into a search or a report.
+            ui.add(
+                egui::Label::new(
+                    RichText::new(tf("download.failed", &[("error", e)])).color(pal.danger),
+                )
+                .wrap()
+                .selectable(true),
+            );
+            ui.add_space(8.0);
+            if forbidden && core.tools.js.is_none() {
+                ui.add(egui::Label::new(muted(ui, t("download.forbidden_no_js"))).wrap());
+                ui.add_space(10.0);
+                deno_button(ui, core, out, false);
+            } else if forbidden {
+                ui.add(egui::Label::new(muted(ui, t("download.forbidden_hint"))).wrap());
             } else {
-                tf("download.failed", &[("error", e)])
-            };
-            ui.add(egui::Label::new(RichText::new(text).color(pal.danger)).wrap());
-            ui.add_space(4.0);
-            ui.add(egui::Label::new(muted(ui, t("download.failed_hint"))).wrap());
+                ui.add(egui::Label::new(muted(ui, t("download.failed_hint"))).wrap());
+            }
             footer(ui, |_| {}, &mut keep);
         }
         State::Downloading {
             title,
             progress,
             converting,
+            retrying,
         } => {
             ui.label(strong(title));
             ui.add_space(8.0);
+            if *retrying {
+                ui.add(egui::Label::new(muted(ui, t("download.retrying"))).wrap());
+                ui.add_space(6.0);
+            }
             let text = if *converting {
                 t("download.converting")
             } else {
@@ -752,7 +816,8 @@ pub fn show(ui: &mut egui::Ui, core: &Core, f: &mut DownloadForm, out: &mut Vec<
                         RichText::new(tf("download.tag_warning", &[("error", w)]))
                             .color(pal.danger),
                     )
-                    .wrap(),
+                    .wrap()
+                    .selectable(true),
                 );
             }
             let mut another = false;
@@ -949,6 +1014,20 @@ fn review(
     // File
     ui.add_space(18.0);
     section(ui, &t("download.file"));
+    if core.tools.js.is_none() && crate::ytdlp::is_youtube(&info.url) {
+        let pal = palette(ui);
+        egui::Frame::new()
+            .fill(pal.surface)
+            .corner_radius(CornerRadius::same(pal.radius))
+            .inner_margin(egui::Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(egui::Label::new(t("download.no_js")).wrap());
+                ui.add_space(8.0);
+                deno_button(ui, core, out, true);
+            });
+        ui.add_space(10.0);
+    }
     let preferred = f.format.unwrap_or(core.settings.download_format);
     let mut format = if preferred.needs_ffmpeg() && !has_ffmpeg {
         Format::M4a

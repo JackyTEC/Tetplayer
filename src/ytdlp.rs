@@ -6,6 +6,11 @@
 //! it, downloads can be Opus or MP3; without it, the native M4A stream is
 //! saved as-is.
 //!
+//! YouTube signs its download links with JavaScript, so yt-dlp needs a
+//! JavaScript runtime for it: Deno or Node.js 22+. Without one, YouTube
+//! answers most downloads with HTTP 403. Release builds ship Deno in a
+//! `tools` folder next to the program; otherwise Tetplayer can download it.
+//!
 //! Tags and cover art are written by Tetplayer itself (see
 //! `metadata/tags.rs`), so they end up in the file even without ffmpeg.
 
@@ -21,6 +26,15 @@ use crate::metadata::source;
 pub struct Tools {
     pub ytdlp: Option<PathBuf>,
     pub ffmpeg: Option<PathBuf>,
+    pub js: Option<JsRuntime>,
+}
+
+/// A JavaScript runtime yt-dlp can use to solve YouTube's challenges.
+#[derive(Clone, Debug)]
+pub struct JsRuntime {
+    /// The name yt-dlp knows it by: "deno" or "node".
+    pub kind: &'static str,
+    pub path: PathBuf,
 }
 
 pub fn tools_dir() -> PathBuf {
@@ -46,16 +60,102 @@ fn on_path(name: &str) -> Option<PathBuf> {
     })
 }
 
+/// The `tools` folder that ships next to the program in release builds.
+fn bundled_dir() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.join("tools");
+    dir.is_dir().then_some(dir)
+}
+
+/// A tool shipped with Tetplayer or downloaded into its tools folder.
+fn own_copy(name: &str) -> Option<PathBuf> {
+    let file = exe(name);
+    bundled_dir()
+        .map(|d| d.join(&file))
+        .filter(|p| p.is_file())
+        .or_else(|| Some(tools_dir().join(&file)).filter(|p| p.is_file()))
+        .inspect(|p| make_runnable(p))
+}
+
+/// Zip files do not keep the executable bit, so set it if it is missing.
+fn make_runnable(_path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(md) = std::fs::metadata(_path) {
+            if md.permissions().mode() & 0o111 == 0 {
+                let mut perms = md.permissions();
+                perms.set_mode(perms.mode() | 0o755);
+                let _ = std::fs::set_permissions(_path, perms);
+            }
+        }
+    }
+}
+
 /// Looks for yt-dlp and ffmpeg. `custom` is the path from Settings.
 pub fn find(custom: &str) -> Tools {
     let ytdlp = Some(PathBuf::from(custom.trim()))
         .filter(|p| !custom.trim().is_empty() && p.is_file())
-        .or_else(|| Some(tools_dir().join(exe("yt-dlp"))).filter(|p| p.is_file()))
+        .or_else(|| own_copy("yt-dlp"))
         .or_else(|| on_path("yt-dlp"));
-    let ffmpeg = Some(tools_dir().join(exe("ffmpeg")))
-        .filter(|p| p.is_file())
-        .or_else(|| on_path("ffmpeg"));
-    Tools { ytdlp, ffmpeg }
+    let ffmpeg = own_copy("ffmpeg").or_else(|| on_path("ffmpeg"));
+    // Deno is what yt-dlp recommends; Node works too.
+    let js = own_copy("deno")
+        .or_else(|| on_path("deno"))
+        .map(|path| JsRuntime { kind: "deno", path })
+        .or_else(|| {
+            on_path("node")
+                .filter(|p| node_is_new_enough(p))
+                .map(|path| JsRuntime { kind: "node", path })
+        });
+    Tools { ytdlp, ffmpeg, js }
+}
+
+/// yt-dlp needs Node.js 22 or newer and ignores older ones.
+fn node_is_new_enough(node: &Path) -> bool {
+    command(node)
+        .arg("--version")
+        .output()
+        .ok()
+        .and_then(|o| {
+            // "v22.11.0"
+            let v = String::from_utf8_lossy(&o.stdout);
+            v.trim()
+                .trim_start_matches('v')
+                .split('.')
+                .next()?
+                .parse::<u32>()
+                .ok()
+        })
+        .is_some_and(|major| major >= 22)
+}
+
+impl JsRuntime {
+    pub fn name(&self) -> &'static str {
+        if self.kind == "deno" {
+            "Deno"
+        } else {
+            "Node.js"
+        }
+    }
+}
+
+/// True for YouTube and YouTube Music links.
+pub fn is_youtube(url: &str) -> bool {
+    let host = url
+        .trim()
+        .split("://")
+        .nth(1)
+        .unwrap_or(url)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com")
+}
+
+/// True for the errors YouTube gives when it refuses a download.
+pub fn is_forbidden(error: &str) -> bool {
+    error.contains("403")
 }
 
 /// A command that does not flash a console window on Windows and talks UTF-8.
@@ -71,8 +171,12 @@ fn command(program: &Path) -> Command {
     c
 }
 
-fn common_args(c: &mut Command) {
-    c.args(["--no-playlist", "--no-warnings", "--encoding", "utf-8"]);
+fn common_args(c: &mut Command, tools: &Tools) {
+    c.args(["--no-playlist", "--encoding", "utf-8"]);
+    if let Some(js) = &tools.js {
+        c.arg("--js-runtimes")
+            .arg(format!("{}:{}", js.kind, js.path.display()));
+    }
     let proxy = crate::metadata::online::proxy();
     if !proxy.is_empty() {
         c.args(["--proxy", &proxy]);
@@ -269,13 +373,15 @@ fn add_playlist(ytdlp: &Path, list: &str, url: &str, info: &mut VideoInfo) -> Re
 pub fn fetch_info(tools: &Tools, url: &str) -> Result<VideoInfo, String> {
     let ytdlp = tools.ytdlp.as_ref().ok_or("yt-dlp not found")?;
     let mut c = command(ytdlp);
-    common_args(&mut c);
+    common_args(&mut c, tools);
     c.args(["-J", "--", url]);
     let out = c
         .output()
         .map_err(|e| format!("could not start yt-dlp: {e}"))?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    log_warnings(&stderr);
     if !out.status.success() {
-        return Err(last_error(&String::from_utf8_lossy(&out.stderr)));
+        return Err(last_error(&stderr));
     }
     let v: serde_json::Value = serde_json::from_slice(&out.stdout)
         .map_err(|e| format!("unexpected yt-dlp output: {e}"))?;
@@ -372,12 +478,15 @@ pub struct Request {
 pub enum State {
     #[default]
     Idle,
+    /// Downloading Deno before the first YouTube link, once.
+    SettingUp,
     Fetching,
     Ready(Box<VideoInfo>),
     Downloading {
         title: String,
         progress: f32,
         converting: bool,
+        retrying: bool,
     },
     Done {
         path: PathBuf,
@@ -388,7 +497,10 @@ pub enum State {
 
 impl State {
     pub fn busy(&self) -> bool {
-        matches!(self, State::Fetching | State::Downloading { .. })
+        matches!(
+            self,
+            State::SettingUp | State::Fetching | State::Downloading { .. }
+        )
     }
 }
 
@@ -399,11 +511,15 @@ pub enum Msg {
     /// Result of installing or updating yt-dlp: its version.
     Tool(Result<String, String>),
     Version(Option<String>),
+    /// Deno was set up on its own before a YouTube link: its version.
+    JsReady(Result<String, String>),
 }
 
 pub enum Progress {
     Percent(f32),
     Converting,
+    /// The first try was refused; yt-dlp was updated and is trying again.
+    Retrying,
 }
 
 /// Kept so the download can be cancelled.
@@ -437,15 +553,55 @@ pub fn download(
     }
     let template = req.folder.join(format!("{stem}.%(ext)s"));
 
+    // A 403 is usually an outdated yt-dlp or a stale cached signature, so
+    // update, clear the cache and try once more before giving up.
+    let path = match run_download(tools, req, &template, slot, &progress, false) {
+        Err(e) if is_forbidden(&e) => {
+            log::info!("Download refused, updating yt-dlp and retrying: {e}");
+            progress(Progress::Retrying);
+            if let Err(u) = update(ytdlp) {
+                log::info!("yt-dlp update: {u}");
+            }
+            run_download(tools, req, &template, slot, &progress, true)?
+        }
+        r => r?,
+    };
+
+    let mut track = req.track.clone();
+    track.path = path.clone();
+    let warning = crate::metadata::tags::write(
+        &track,
+        crate::metadata::tags::Extras {
+            cover: req.cover.as_deref(),
+            source: true,
+        },
+    )
+    .err();
+    Ok((path, warning))
+}
+
+/// One run of yt-dlp. Returns the downloaded file.
+fn run_download(
+    tools: &Tools,
+    req: &Request,
+    template: &Path,
+    slot: &ChildSlot,
+    progress: &impl Fn(Progress),
+    fresh: bool,
+) -> Result<PathBuf, String> {
+    let ytdlp = tools.ytdlp.as_ref().ok_or("yt-dlp not found")?;
     let mut c = command(ytdlp);
-    common_args(&mut c);
+    common_args(&mut c, tools);
+    if fresh {
+        c.arg("--rm-cache-dir");
+    }
     c.args(["--newline", "--quiet", "--progress", "--no-mtime"]);
     c.args([
         "--progress-template",
         "download:TETPCT %(progress._percent_str)s",
     ]);
     c.args(["--print", "after_move:TETFILE %(filepath)s"]);
-    c.arg("-o").arg(&template);
+    c.arg("-o").arg(template);
     let ffmpeg = tools.ffmpeg.as_ref();
     if let Some(f) = ffmpeg {
         c.arg("--ffmpeg-location").arg(f);
@@ -503,27 +659,24 @@ pub fn download(
     }
     let status = slot.lock().unwrap().take().map(|mut c| c.wait());
     let stderr = err_thread.join().unwrap_or_default();
+    log_warnings(&stderr);
     match status {
         Some(Ok(s)) if s.success() => {}
         Some(Ok(_)) => return Err(last_error(&stderr)),
         Some(Err(e)) => return Err(e.to_string()),
         None => return Err("cancelled".into()),
     }
-    let path = file
+    Ok(file
         .filter(|p| p.is_file())
-        .ok_or("yt-dlp finished but the file is missing")?;
+        .ok_or("yt-dlp finished but the file is missing")?)
+}
 
-    let mut track = req.track.clone();
-    track.path = path.clone();
-    let warning = crate::metadata::tags::write(
-        &track,
-        crate::metadata::tags::Extras {
-            cover: req.cover.as_deref(),
-            source: true,
-        },
-    )
-    .err();
-    Ok((path, warning))
+/// yt-dlp's warnings explain most failures (a missing JavaScript runtime,
+/// for one), so keep them in the log.
+fn log_warnings(stderr: &str) {
+    for line in stderr.lines().filter(|l| l.starts_with("WARNING:")) {
+        log::warn!("yt-dlp: {line}");
+    }
 }
 
 pub fn cancel(slot: &ChildSlot) {
@@ -563,6 +716,51 @@ pub fn install_ffmpeg() -> Result<String, String> {
         return Err("ffmpeg was not in the download".into());
     }
     Ok("ffmpeg".into())
+}
+
+/// Downloads Deno, the JavaScript runtime yt-dlp recommends for YouTube,
+/// from its GitHub releases into the tools folder.
+pub fn install_deno() -> Result<String, String> {
+    let target = if cfg!(windows) {
+        "x86_64-pc-windows-msvc"
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        "x86_64-unknown-linux-gnu"
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "aarch64-unknown-linux-gnu"
+    } else {
+        return Err("no Deno build for this system".into());
+    };
+    let url =
+        format!("https://github.com/denoland/deno/releases/latest/download/deno-{target}.zip");
+    let zip_path = tools_dir().join("deno-download.zip");
+    crate::metadata::online::Http::new().download_to(&url, &zip_path)?;
+    let dest = tools_dir().join(exe("deno"));
+    let unpacked = (|| {
+        let file = std::fs::File::open(&zip_path).map_err(|e| e.to_string())?;
+        let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+        let mut entry = archive.by_name(&exe("deno")).map_err(|e| e.to_string())?;
+        let mut out = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    })();
+    let _ = std::fs::remove_file(&zip_path);
+    unpacked?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755));
+    }
+    let out = command(&dest)
+        .arg("--version")
+        .output()
+        .map_err(|e| e.to_string())?;
+    // "deno 2.5.6 (stable, release, ...)"
+    let version = String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or_default()
+        .to_string();
+    Ok(format!("Deno {version}").trim().to_string())
 }
 
 /// Official standalone yt-dlp builds, so no Python is needed.
@@ -636,6 +834,15 @@ mod tests {
             None
         );
         assert_eq!(playlist_id("https://youtu.be/abc"), None);
+    }
+
+    #[test]
+    fn youtube_links() {
+        assert!(is_youtube("https://www.youtube.com/watch?v=abc"));
+        assert!(is_youtube("https://music.youtube.com/watch?v=abc"));
+        assert!(is_youtube("youtu.be/abc"));
+        assert!(!is_youtube("https://notyoutube.com/x"));
+        assert!(!is_youtube("https://soundcloud.com/a/b"));
     }
 
     #[test]
