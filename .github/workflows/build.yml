@@ -13,9 +13,13 @@ jobs:
           - os: ubuntu-latest
             name: linux-x86_64
             exe: tetplayer
+            deno: x86_64-unknown-linux-gnu
+            python: python3
           - os: windows-latest
             name: windows-x86_64
             exe: tetplayer.exe
+            deno: x86_64-pc-windows-msvc
+            python: python
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -43,10 +47,14 @@ jobs:
         shell: bash
         run: |
           dir=tetplayer-${{ matrix.name }}
-          mkdir -p "$dir"
+          mkdir -p "$dir/tools"
           cp target/release/${{ matrix.exe }} "$dir/"
-          cp -r locales themes plugins README.md LICENSE "$dir/"
+          cp -r locales themes plugins README.md LICENSE THIRD-PARTY.md "$dir/"
           if [ "$RUNNER_OS" = "Linux" ]; then cp packaging/tetplayer.desktop "$dir/"; fi
+          # Ship Deno so YouTube downloads work with no setup.
+          curl -fsSL -o deno.zip "https://github.com/denoland/deno/releases/latest/download/deno-${{ matrix.deno }}.zip"
+          ${{ matrix.python }} -m zipfile -e deno.zip "$dir/tools"
+          curl -fsSL -o "$dir/tools/deno-LICENSE.md" https://raw.githubusercontent.com/denoland/deno/main/LICENSE.md
 
       - uses: actions/upload-artifact@v4
         with:
