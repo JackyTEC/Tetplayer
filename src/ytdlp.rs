@@ -76,6 +76,38 @@ fn own_copy(name: &str) -> Option<PathBuf> {
         .inspect(|p| make_runnable(p))
 }
 
+/// True when Tetplayer has a yt-dlp it can rely on: its own copy, or the one
+/// chosen in Settings. A yt-dlp found on PATH does not count, since it is
+/// often old and, when installed with pip, lacks the YouTube solver scripts
+/// and cannot update itself.
+pub fn has_own_ytdlp(custom: &str) -> bool {
+    let custom = custom.trim();
+    (!custom.is_empty() && Path::new(custom).is_file()) || own_copy("yt-dlp").is_some()
+}
+
+/// Updates Tetplayer's own yt-dlp if it was last checked more than three
+/// days ago, since sites change often. Returns the new version if it ran.
+pub fn keep_fresh() -> Option<String> {
+    let path = own_copy("yt-dlp")?;
+    let stamp = tools_dir().join("yt-dlp.checked");
+    let checked = std::fs::metadata(&stamp)
+        .or_else(|_| std::fs::metadata(&path))
+        .and_then(|m| m.modified())
+        .ok()?;
+    if checked.elapsed().ok()? < std::time::Duration::from_secs(3 * 86_400) {
+        return None;
+    }
+    let result = update(&path);
+    let _ = std::fs::write(&stamp, b"");
+    match result {
+        Ok(v) => Some(v),
+        Err(e) => {
+            log::info!("yt-dlp update: {e}");
+            None
+        }
+    }
+}
+
 /// Zip files do not keep the executable bit, so set it if it is missing.
 fn make_runnable(_path: &Path) {
     #[cfg(unix)]
@@ -531,8 +563,9 @@ pub enum Msg {
     /// Result of installing or updating yt-dlp: its version.
     Tool(Result<String, String>),
     Version(Option<String>),
-    /// Deno was set up on its own before a YouTube link: its version.
-    JsReady(Result<String, String>),
+    /// yt-dlp and/or Deno were set up on their own before a link. Holds
+    /// what went wrong, if anything.
+    SetUp(Vec<String>),
 }
 
 pub enum Progress {

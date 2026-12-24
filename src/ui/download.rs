@@ -686,7 +686,8 @@ pub fn show(ui: &mut egui::Ui, core: &Core, f: &mut DownloadForm, out: &mut Vec<
         ui.data_mut(|d| d.remove::<bool>(egui::Id::new("dl-log-copied")));
     }
 
-    if core.tools.ytdlp.is_none() {
+    // yt-dlp is set up on its own with the first link; ask only if that failed.
+    if core.tools.ytdlp.is_none() && core.setup_failed && !state.busy() {
         ui.label(strong(t("download.need_ytdlp")));
         ui.add_space(4.0);
         ui.add(egui::Label::new(muted(ui, t("download.need_ytdlp_body"))).wrap());

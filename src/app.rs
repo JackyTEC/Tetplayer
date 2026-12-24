@@ -39,6 +39,8 @@ pub struct Core {
     pub ytdlp_version: Option<String>,
     /// Set while yt-dlp is being installed or updated.
     pub tool_busy: Option<String>,
+    /// Setting up yt-dlp on its own failed, so the dialog asks for it.
+    pub setup_failed: bool,
 }
 
 enum Picked {
@@ -81,6 +83,7 @@ pub struct App {
     dl_lookup_after: bool,
     /// Deno is downloaded on its own at most once per run.
     js_tried: bool,
+    ytdlp_tried: bool,
     /// Tag writes held back because the song is playing right now.
     deferred_writes: std::collections::HashMap<i64, Option<Vec<u8>>>,
 }
@@ -200,6 +203,7 @@ impl App {
             tools: Default::default(),
             ytdlp_version: None,
             tool_busy: None,
+            setup_failed: false,
         };
         let mut ui_state = UiState::new(&ctx);
         if core.lib.albums.is_empty() && !core.lib.tracks.is_empty() {
@@ -247,6 +251,7 @@ impl App {
             dl_pending: None,
             dl_lookup_after: false,
             js_tried: false,
+            ytdlp_tried: false,
             deferred_writes: Default::default(),
         };
         app.refresh_tools();
@@ -423,6 +428,7 @@ impl App {
     }
 
     fn sync_media(&mut self) {
+        self.media.tick();
         let st = &self.core.status;
         let secs = st.position.as_secs();
         let (state, cur, last_secs) = self.media_sent;
@@ -1225,9 +1231,7 @@ impl App {
             }
             Cmd::OpenDownload(url) => {
                 let url = url.trim().to_string();
-                let fetch = !url.is_empty()
-                    && self.core.tools.ytdlp.is_some()
-                    && !self.core.download.busy();
+                let fetch = !url.is_empty() && !self.core.download.busy();
                 self.ui.dialog = Some(Dialog::Download(Box::new(ui::download::DownloadForm::new(
                     url.clone(),
                 ))));
@@ -1239,28 +1243,43 @@ impl App {
                 if self.core.download.busy() {
                     return;
                 }
-                // YouTube needs a JavaScript runtime. Rather than make people
-                // find and install one, fetch Deno the first time it is needed.
-                let set_up = self.core.tools.js.is_none()
+                // Rather than make people find and install programs, fetch
+                // them the first time they are needed: Tetplayer's own
+                // yt-dlp, and for YouTube a JavaScript runtime (Deno).
+                let custom = self.core.settings.ytdlp_path.clone();
+                let need_ytdlp = !crate::ytdlp::has_own_ytdlp(&custom) && !self.ytdlp_tried;
+                let need_js = self.core.tools.js.is_none()
                     && crate::ytdlp::is_youtube(&url)
                     && !self.js_tried;
-                self.js_tried |= set_up;
+                self.ytdlp_tried |= need_ytdlp;
+                self.js_tried |= need_js;
+                let set_up = need_ytdlp || need_js;
                 self.core.download = if set_up {
                     crate::ytdlp::State::SettingUp
                 } else {
                     crate::ytdlp::State::Fetching
                 };
                 let mut tools = self.core.tools.clone();
-                let custom = self.core.settings.ytdlp_path.clone();
                 let tx = self.dl_tx.clone();
                 let rp = repainter(&self.ctx);
                 std::thread::spawn(move || {
                     if set_up {
-                        let r = crate::ytdlp::install_deno();
-                        if r.is_ok() {
-                            tools = crate::ytdlp::find(&custom);
+                        let mut errors = Vec::new();
+                        if need_ytdlp {
+                            if let Err(e) = crate::ytdlp::install() {
+                                errors.push(format!("yt-dlp: {e}"));
+                            }
                         }
-                        let _ = tx.send(crate::ytdlp::Msg::JsReady(r));
+                        if need_js {
+                            if let Err(e) = crate::ytdlp::install_deno() {
+                                errors.push(format!("Deno: {e}"));
+                            }
+                        }
+                        tools = crate::ytdlp::find(&custom);
+                        let _ = tx.send(crate::ytdlp::Msg::SetUp(errors));
+                        rp();
+                    } else if let Some(v) = crate::ytdlp::keep_fresh() {
+                        let _ = tx.send(crate::ytdlp::Msg::Version(Some(v)));
                         rp();
                     }
                     let info = crate::ytdlp::fetch_info(&tools, &url).map(Box::new);
@@ -1426,15 +1445,13 @@ impl App {
                     }
                 }
                 Msg::Version(v) => self.core.ytdlp_version = v,
-                Msg::JsReady(r) => {
-                    match r {
-                        Ok(v) => {
-                            log::info!("Set up {v} for YouTube downloads");
-                            self.refresh_tools();
-                        }
-                        // The dialog offers the button again if this failed.
-                        Err(e) => log::warn!("Could not set up Deno: {e}"),
+                Msg::SetUp(errors) => {
+                    for e in &errors {
+                        // The dialog offers the buttons again for what failed.
+                        log::warn!("Could not set up {e}");
                     }
+                    self.refresh_tools();
+                    self.core.setup_failed = self.core.tools.ytdlp.is_none();
                     if matches!(self.core.download, State::SettingUp) {
                         self.core.download = State::Fetching;
                     }

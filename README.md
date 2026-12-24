@@ -37,6 +37,8 @@ fonts are memory-mapped instead of loaded.
 - Windows media overlay, keyboard media keys, Bluetooth headset buttons and
   the lock screen (through System Media Transport Controls). On Linux the
   same through MPRIS, so GNOME, KDE, waybar and `playerctl` all work.
+  Tetplayer only appears there while a song is playing, and for a minute
+  after you pause it.
 
 **Song details page**
 
@@ -124,9 +126,12 @@ the file or starting a new library. Files without it are dated by when they
 were created on your computer. The date is on the song's details page and
 drives Recently added.
 
-- yt-dlp is not bundled. If it is missing, Tetplayer offers to download the
-  official build from GitHub into its data folder, and can update it later
-  (Settings → Downloads). You can also point it at your own copy.
+- There is nothing to install for downloads. The first time you use a link,
+  Tetplayer downloads the official yt-dlp build from GitHub into its data
+  folder, and checks it for updates every few days. It uses its own copy
+  even if another yt-dlp is installed: copies installed with pip are often
+  old, lack the YouTube solver scripts and cannot update themselves. To use
+  a particular copy instead, choose it in Settings → Downloads.
 - YouTube downloads also need a JavaScript runtime, which yt-dlp uses to
   sign YouTube's download links (without one, YouTube refuses most downloads
   with error 403). There is nothing to install: release builds include
