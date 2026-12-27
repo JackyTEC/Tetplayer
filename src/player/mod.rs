@@ -87,8 +87,11 @@ impl Engine {
         let _ = self.tx.send(Cmd::Seek(to));
     }
     /// `v` is the slider value 0..=1; a cubic curve makes it feel even.
+    /// `v` is the slider position. Squared, half way is about -12 dB and 10%
+    /// about -40 dB: even steps for the ear, and silence at 0. (Cubing it
+    /// made the bottom half too quiet.)
     pub fn set_volume(&self, v: f32) {
-        let _ = self.tx.send(Cmd::Volume(v.clamp(0.0, 1.0).powi(3)));
+        let _ = self.tx.send(Cmd::Volume(v.clamp(0.0, 1.0).powi(2)));
     }
 }
 
