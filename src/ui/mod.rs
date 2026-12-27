@@ -102,6 +102,8 @@ pub enum Cmd {
         tracks: Vec<i64>,
     },
     RenamePlaylist(i64, String),
+    /// Text typed into a plugin's `tet.ask` box.
+    PluginAnswer(u64, String),
     DeletePlaylist(i64),
     AddToPlaylist {
         playlist: i64,

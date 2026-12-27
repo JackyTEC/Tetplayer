@@ -265,6 +265,17 @@ impl Db {
         Ok(())
     }
 
+    /// Fills in how long the newest play of a track lasted. Plays are
+    /// recorded when a song starts, before that is known.
+    pub fn set_last_play_listened(&self, track_id: i64, listened_ms: u64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE plays SET listened_ms = ?2 WHERE rowid =
+                (SELECT max(rowid) FROM plays WHERE track_id = ?1)",
+            params![track_id, listened_ms as i64],
+        )?;
+        Ok(())
+    }
+
     /// Unix times of every recorded play for a track, newest first.
     pub fn play_history(&self, track_id: i64, limit: usize) -> Vec<(i64, u64)> {
         let Ok(mut st) = self.conn.prepare(

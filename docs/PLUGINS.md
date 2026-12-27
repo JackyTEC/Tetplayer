@@ -25,7 +25,11 @@ author = "You"
 description = "One sentence about what it does."
 api = 1                     # plugin API version this was written for
 entry = "plugin.lua"        # optional, this is the default
+enabled_by_default = false  # optional; leave out to have it on from the start
 ```
+
+A plugin with `enabled_by_default = false` stays off until it is switched on
+in Settings.
 
 If `api` is higher than the version the app supports, the plugin is not
 loaded and Settings says why.
@@ -38,7 +42,7 @@ The file returns a table. Any of these functions in it are called by the app:
 |---|---|---|---|
 | `on_load()` | Once, after the plugin is loaded | | |
 | `on_track_started(track)` | A song starts playing | track | |
-| `on_track_finished(track, seconds, counted)` | A song stops (ended, skipped or the app closed) | track, seconds listened, whether it counted as a play | |
+| `on_track_finished(track, seconds, counted)` | A song stops (ended, skipped or the app closed) | track, seconds listened, whether it counted as a play (a play counts once the song starts playing) | |
 | `on_paused()` / `on_resumed()` | Playback paused or resumed | | |
 | `on_track_imported(track)` | A song was added or re-read during an import | track | |
 | `on_library_changed(count)` | An import finished | number of songs in the library | |
@@ -105,6 +109,8 @@ These are carried out right after your hook returns.
 |---|---|
 | `tet.register_command(label, fn)` | Adds an entry under *Plugins* in the sidebar. `fn` runs when clicked. Call it from `on_load`. |
 | `tet.notify(text)` | Shows a short message in the corner |
+| `tet.ask(title, label, fn)` | Shows a box to type into. `fn(text)` runs when OK is pressed; nothing runs on Cancel. `label` can be `nil`. |
+| `tet.status(text)` | Shows a line in the sidebar, for work that takes a while. `tet.status(nil)` removes it. |
 | `tet.log(text)` | Writes to the plugin log and the console |
 | `tet.t(key)` | Interface text for a locale key, or `nil` (see `locales/en.toml`) |
 
@@ -143,10 +149,44 @@ end)
 `tet.http` returns immediately and calls your function on the interface
 thread when the response arrives. Responses are limited to 4 MB.
 
+### Downloading and adding songs
+
+```lua
+local folder = tet.album_folder("Some Album")   -- where this album's songs go
+local path = folder .. "/01. First song.flac"
+
+tet.download("https://example.org/first.flac", path, function(ok, err)
+  if not ok then
+    tet.log("failed: " .. err)
+    return
+  end
+  tet.import({
+    { path = path, title = "First song", album = "Some Album", track_no = 1 },
+  })
+end)
+```
+
+| Function | Does |
+|---|---|
+| `tet.music_dir()` | The download folder from Settings |
+| `tet.album_folder(album)` | The folder for an album inside it, or the download folder itself when album folders are off or `album` is empty |
+| `tet.download(url, path, fn)` | Saves a file to `path` (a full path; missing folders are made) without blocking. `fn(ok, err)` runs when done. Up to 200 MB. |
+| `tet.import(items)` | Adds files to the library. Each item is a path, or a table with `path` and details to fill in. |
+
+Details given to `tet.import` fill fields the file's own tags leave empty, or
+that were only guessed from the file name. They use the field names listed
+under the track table, plus `cover`: the path of a picture to use when the
+song has none. Files that don't exist are skipped.
+
+Requests and downloads go through the proxy from Settings, or `HTTPS_PROXY`
+when none is set; hosts listed in `NO_PROXY` are reached directly.
+
 ### Other values
 
 - `tet.version`: the app version, for example `"0.1.0"`.
-- `tet.api_version`: the plugin API version, currently `1`.
+- `tet.api_version`: the plugin API version, currently `2`. Version 2 added
+  `ask`, `status`, `download`, `import`, `music_dir`, `album_folder` and
+  `enabled_by_default`.
 
 ## Trust
 
@@ -158,6 +198,8 @@ program.
 
 - `plugins/listening-log`: hooks, `data_dir`, `register_command`, file output.
 - `plugins/listenbrainz`: `tet.http`, building JSON, reading a token file.
+- `plugins/khinsider`: `tet.ask`, `tet.status`, reading web pages,
+  `tet.download` and `tet.import`; off by default.
 
 ## Changing the API
 

@@ -50,6 +50,12 @@ pub enum NameKind {
     NewPlaylist(Vec<i64>),
     RenamePlaylist(i64),
     NewAlbum(Vec<i64>),
+    /// A text box a plugin asked for with `tet.ask`.
+    PluginAsk {
+        id: u64,
+        title: String,
+        label: String,
+    },
 }
 
 pub struct NameDialog {
@@ -72,6 +78,14 @@ impl NameDialog {
         Self {
             kind: NameKind::RenamePlaylist(id),
             text: name.to_string(),
+            text2: String::new(),
+            focus: true,
+        }
+    }
+    pub fn plugin_ask(id: u64, title: String, label: String) -> Self {
+        Self {
+            kind: NameKind::PluginAsk { id, title, label },
+            text: String::new(),
             text2: String::new(),
             focus: true,
         }
@@ -205,11 +219,16 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                 NameKind::NewAlbum(_) => {
                     (t("album.new_title"), t("field.album"), t("common.create"))
                 }
+                NameKind::PluginAsk { title, label, .. } => {
+                    (title.clone(), label.clone(), t("common.ok"))
+                }
             };
             window(&heading)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
-                    ui.label(label);
+                    if !label.is_empty() {
+                        ui.label(label);
+                    }
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut d.text)
                             .margin(super::FIELD_MARGIN)
@@ -264,6 +283,9 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                                     album: name,
                                     artist: d.text2.trim().to_string(),
                                 }),
+                                NameKind::PluginAsk { id, .. } => {
+                                    out.push(Cmd::PluginAnswer(*id, name))
+                                }
                             }
                             keep = false;
                         }

@@ -283,7 +283,13 @@ fn table_inner(
                         .truncate()
                         .selectable(false);
                 if differs(tr) {
-                    ui.vertical(|ui| {
+                    // Exactly as tall as the two lines, so the cell centres the
+                    // pair; ui.vertical would take the full height from the top.
+                    let h = ui.text_style_height(&egui::TextStyle::Body)
+                        + 1.0
+                        + ui.text_style_height(&egui::TextStyle::Small);
+                    let size = vec2(ui.available_width(), h);
+                    ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         ui.add(title);
                         ui.add(

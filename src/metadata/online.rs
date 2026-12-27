@@ -82,9 +82,55 @@ pub struct Http {
     proxy: String,
 }
 
+/// True when NO_PROXY (or no_proxy) says to reach `host` directly: an exact
+/// name, a domain suffix (`example.com`, `.example.com`, `*.example.com`), or
+/// `*` for everything. Covers local servers when a proxy is set.
+fn no_proxy_for(host: &str) -> bool {
+    let list = std::env::var("NO_PROXY")
+        .or_else(|_| std::env::var("no_proxy"))
+        .unwrap_or_default();
+    let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    list.split(',')
+        .map(|e| e.trim().to_ascii_lowercase())
+        .any(|e| {
+            if e.is_empty() {
+                return false;
+            }
+            if e == "*" {
+                return true;
+            }
+            let e = e.trim_start_matches("*.").trim_start_matches('.');
+            host == e || host.ends_with(&format!(".{e}"))
+        })
+}
+
 impl Http {
+    /// A client for one address, going around the proxy when NO_PROXY lists
+    /// its host and no proxy is set in Tetplayer's settings.
+    pub fn for_url(url: &str) -> Self {
+        let host = url
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split(['/', '?', '#']).next())
+            .map(|h| h.rsplit_once('@').map(|(_, h)| h).unwrap_or(h))
+            .map(|h| match h.rfind(':') {
+                Some(i) if !h.ends_with(']') => &h[..i],
+                _ => h,
+            })
+            .unwrap_or_default();
+        if proxy().is_empty() && no_proxy_for(host) {
+            Self::build(false)
+        } else {
+            Self::new()
+        }
+    }
+
     pub fn new() -> Self {
-        let proxy = proxy();
+        Self::build(true)
+    }
+
+    fn build(env_proxy: bool) -> Self {
+        let proxy = if env_proxy { proxy() } else { String::new() };
         let mut builder = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(8))
             .timeout(Duration::from_secs(20))
@@ -94,7 +140,7 @@ impl Http {
                 crate::APP_URL
             ))
             // Respect HTTPS_PROXY / ALL_PROXY so lookups work behind a proxy.
-            .try_proxy_from_env(true);
+            .try_proxy_from_env(env_proxy);
         if !proxy.is_empty() {
             match ureq::Proxy::new(&proxy) {
                 Ok(p) => builder = builder.proxy(p),

@@ -51,10 +51,9 @@ pub struct Settings {
     /// Copy found cover art into the cache (never into your files).
     pub fetch_covers: bool,
     pub cjk_font: CjkFont,
-    /// A play counts once this fraction of the song has been heard
-    /// (or 4 minutes, whichever comes first).
-    pub count_play_after: f32,
     pub disabled_plugins: Vec<String>,
+    /// Plugins that are off by default and were switched on.
+    pub enabled_plugins: Vec<String>,
     pub last_import_dir: Option<PathBuf>,
     pub album_tile: f32,
     /// Write edits, covers and found details into the music files, so they
@@ -94,8 +93,8 @@ impl Default for Settings {
             lookup_on_import: true,
             fetch_covers: true,
             cjk_font: CjkFont::Auto,
-            count_play_after: 0.5,
             disabled_plugins: Vec::new(),
+            enabled_plugins: Vec::new(),
             last_import_dir: None,
             album_tile: 168.0,
             save_to_files: true,

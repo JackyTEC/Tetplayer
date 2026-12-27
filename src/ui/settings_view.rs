@@ -189,14 +189,6 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
             heading(ui, &t("settings.playback"));
             ui.checkbox(&mut draft.normalize, t("settings.normalize"));
             hint(ui, &t("settings.normalize_hint"));
-            ui.horizontal(|ui| {
-                ui.label(t("settings.count_play"));
-                ui.add(
-                    egui::Slider::new(&mut draft.count_play_after, 0.1..=1.0)
-                        .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
-                );
-            });
-            hint(ui, &t("settings.count_play_hint"));
 
             heading(ui, &t("settings.online"));
             ui.checkbox(&mut draft.online_lookup, t("settings.online_lookup"));
@@ -412,12 +404,18 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
             }
             for p in &core.plugins {
                 ui.horizontal(|ui| {
-                    let mut on = !draft.disabled_plugins.contains(&p.0);
+                    // Plugins that start off are tracked in their own list.
+                    let list = if p.5 {
+                        &mut draft.disabled_plugins
+                    } else {
+                        &mut draft.enabled_plugins
+                    };
+                    let mut on = list.contains(&p.0) != p.5;
                     if ui.checkbox(&mut on, RichText::new(&p.1).strong()).changed() {
-                        if on {
-                            draft.disabled_plugins.retain(|x| x != &p.0);
+                        if list.contains(&p.0) {
+                            list.retain(|x| x != &p.0);
                         } else {
-                            draft.disabled_plugins.push(p.0.clone());
+                            list.push(p.0.clone());
                         }
                     }
                     ui.label(muted(ui, &p.2));

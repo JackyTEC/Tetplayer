@@ -67,10 +67,18 @@ fn row(
     if resp.hovered() && !current {
         let r =
             egui::Rect::from_center_size(rect.right_center() - vec2(20.0, 0.0), vec2(28.0, 28.0));
-        let b = ui.put(r, |ui: &mut Ui| {
-            icons::button(ui, Icon::Close, 28.0, false, &t("queue.remove"))
-        });
-        remove = Some(b);
+        // A child Ui so the button doesn't move the layout cursor; ui.put
+        // would pull the following rows up while the row is hovered.
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(
+            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+        ));
+        remove = Some(icons::button(
+            &mut child,
+            Icon::Close,
+            28.0,
+            false,
+            &t("queue.remove"),
+        ));
     }
     (resp, remove)
 }

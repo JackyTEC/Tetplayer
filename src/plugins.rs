@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use crate::library::Track;
 
-pub const API_VERSION: u32 = 1;
+pub const API_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Manifest {
@@ -34,6 +34,13 @@ pub struct Manifest {
     pub api: u32,
     #[serde(default = "default_entry")]
     pub entry: String,
+    /// False for plugins that stay off until switched on in Settings.
+    #[serde(default = "default_on")]
+    pub enabled_by_default: bool,
+}
+
+fn default_on() -> bool {
+    true
 }
 
 fn default_api() -> u32 {
@@ -63,6 +70,15 @@ pub enum Action {
         field: String,
         value: String,
     },
+    /// Show a text box; the answer goes back through [`Host::answer`].
+    Ask {
+        id: u64,
+        title: String,
+        label: String,
+    },
+    /// Add files to the library. Each comes with details to fill in where
+    /// the file's own tags leave them empty.
+    Import(Vec<(PathBuf, Vec<(String, String)>)>),
 }
 
 pub struct Command {
@@ -89,14 +105,25 @@ struct Shared {
     log: Vec<String>,
     current: Option<Track>,
     tracks: Vec<Track>,
-    http_callbacks: HashMap<u64, Function>,
-    timers: Vec<(Instant, Function)>,
+    /// Callbacks waiting for HTTP replies, downloads and text boxes, with
+    /// the plugin that asked.
+    callbacks: HashMap<u64, (String, Function)>,
+    /// One line per plugin shown in the sidebar while it works.
+    status: Vec<(String, String)>,
+    music_dir: PathBuf,
+    album_folders: bool,
+    timers: Vec<(Instant, String, Function)>,
     next_id: u64,
     /// Plugin whose code is running right now (for logging and storage).
     running: String,
 }
 
-type HttpResult = (u64, Result<(u16, String), String>);
+enum Reply {
+    Http(Result<(u16, String), String>),
+    Download(Result<(), String>),
+}
+
+type HttpResult = (u64, Reply);
 
 pub struct Host {
     lua: Lua,
@@ -134,12 +161,46 @@ fn track_table(lua: &Lua, t: &Track) -> mlua::Result<Table> {
     Ok(tb)
 }
 
+fn add_callback(sh: &mut Shared, cb: Option<Function>) -> u64 {
+    sh.next_id += 1;
+    let id = sh.next_id;
+    if let Some(cb) = cb {
+        let plugin = sh.running.clone();
+        sh.callbacks.insert(id, (plugin, cb));
+    }
+    id
+}
+
+/// Reads `field = value` pairs from a Lua table, skipping the `path` key.
+fn fields_of(tb: &Table) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (k, v) in tb.pairs::<String, Value>().flatten() {
+        if k == "path" {
+            continue;
+        }
+        let v = match v {
+            Value::String(s) => s.to_str().map(|s| s.to_string()).unwrap_or_default(),
+            Value::Integer(n) => n.to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => continue,
+        };
+        out.push((k, v));
+    }
+    out
+}
+
 fn store_path(plugin: &str) -> PathBuf {
     crate::paths::plugin_data_dir(plugin).join("store.json")
 }
 
 impl Host {
-    pub fn new(disabled: &[String], repaint: impl Fn() + Send + Sync + 'static) -> Self {
+    /// `disabled` lists plugins switched off; `enabled` lists plugins that
+    /// are off by default and were switched on.
+    pub fn new(
+        disabled: &[String],
+        enabled: &[String],
+        repaint: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         let lua = Lua::new();
         let shared = Rc::new(RefCell::new(Shared::default()));
         let (http_tx, http_rx) = crossbeam_channel::unbounded();
@@ -156,7 +217,7 @@ impl Host {
             log::error!("Plugin API setup failed: {e}");
             return host;
         }
-        host.discover(disabled);
+        host.discover(disabled, enabled);
         host
     }
 
@@ -342,8 +403,11 @@ impl Host {
         api.set(
             "after",
             lua.create_function(move |_, (secs, func): (f64, Function)| {
-                s.borrow_mut().timers.push((
+                let mut sh = s.borrow_mut();
+                let plugin = sh.running.clone();
+                sh.timers.push((
                     Instant::now() + Duration::from_secs_f64(secs.max(0.0)),
+                    plugin,
                     func,
                 ));
                 Ok(())
@@ -366,24 +430,122 @@ impl Host {
                         headers.push(pair?);
                     }
                 }
-                let id = {
-                    let mut sh = s.borrow_mut();
-                    sh.next_id += 1;
-                    let id = sh.next_id;
-                    if let Some(cb) = cb {
-                        sh.http_callbacks.insert(id, cb);
-                    }
-                    id
-                };
+                let id = add_callback(&mut s.borrow_mut(), cb);
                 let tx = tx.clone();
                 let repaint = repaint.clone();
                 std::thread::spawn(move || {
-                    let http = crate::metadata::online::Http::new();
+                    let http = crate::metadata::online::Http::for_url(&url);
                     let r = http.request(&method, &url, body.as_deref(), &headers);
-                    let _ = tx.send((id, r));
+                    let _ = tx.send((id, Reply::Http(r)));
                     repaint();
                 });
                 Ok(id)
+            })?,
+        )?;
+        let s = self.shared.clone();
+        let tx = self.http_tx.clone();
+        let repaint = self.repaint.clone();
+        api.set(
+            "download",
+            lua.create_function(
+                move |_, (url, path, cb): (String, String, Option<Function>)| {
+                    let dest = PathBuf::from(&path);
+                    if !dest.is_absolute() {
+                        return Err(mlua::Error::external(format!(
+                            "download needs a full path, got {path}"
+                        )));
+                    }
+                    let id = add_callback(&mut s.borrow_mut(), cb);
+                    let tx = tx.clone();
+                    let repaint = repaint.clone();
+                    std::thread::spawn(move || {
+                        let r = dest
+                            .parent()
+                            .map(std::fs::create_dir_all)
+                            .transpose()
+                            .map_err(|e| e.to_string())
+                            .and_then(|_| {
+                                crate::metadata::online::Http::for_url(&url)
+                                    .download_to(&url, &dest)
+                            });
+                        let _ = tx.send((id, Reply::Download(r)));
+                        repaint();
+                    });
+                    Ok(id)
+                },
+            )?,
+        )?;
+        let s = self.shared.clone();
+        api.set(
+            "ask",
+            lua.create_function(
+                move |_, (title, label, cb): (String, Option<String>, Function)| {
+                    let mut sh = s.borrow_mut();
+                    let id = add_callback(&mut sh, Some(cb));
+                    sh.actions.push(Action::Ask {
+                        id,
+                        title,
+                        label: label.unwrap_or_default(),
+                    });
+                    Ok(())
+                },
+            )?,
+        )?;
+        let s = self.shared.clone();
+        api.set(
+            "music_dir",
+            lua.create_function(move |_, ()| {
+                Ok(s.borrow().music_dir.to_string_lossy().to_string())
+            })?,
+        )?;
+        let s = self.shared.clone();
+        api.set(
+            "album_folder",
+            lua.create_function(move |_, album: String| {
+                let sh = s.borrow();
+                let album = album.trim();
+                let dir = if sh.album_folders && !album.is_empty() {
+                    sh.music_dir.join(crate::settings::folder_name(album))
+                } else {
+                    sh.music_dir.clone()
+                };
+                Ok(dir.to_string_lossy().to_string())
+            })?,
+        )?;
+        let s = self.shared.clone();
+        api.set(
+            "import",
+            lua.create_function(move |_, items: Table| {
+                let mut list = Vec::new();
+                for item in items.sequence_values::<Value>() {
+                    match item? {
+                        Value::String(p) => {
+                            list.push((PathBuf::from(p.to_str()?.to_string()), Vec::new()))
+                        }
+                        Value::Table(tb) => {
+                            let p: String = tb.get("path")?;
+                            list.push((PathBuf::from(p), fields_of(&tb)));
+                        }
+                        _ => {}
+                    }
+                }
+                if !list.is_empty() {
+                    s.borrow_mut().actions.push(Action::Import(list));
+                }
+                Ok(())
+            })?,
+        )?;
+        let s = self.shared.clone();
+        api.set(
+            "status",
+            lua.create_function(move |_, text: Option<String>| {
+                let mut sh = s.borrow_mut();
+                let plugin = sh.running.clone();
+                sh.status.retain(|(p, _)| *p != plugin);
+                if let Some(text) = text.filter(|t| !t.is_empty()) {
+                    sh.status.push((plugin, text));
+                }
+                Ok(())
             })?,
         )?;
 
@@ -391,7 +553,7 @@ impl Host {
         Ok(())
     }
 
-    fn discover(&mut self, disabled: &[String]) {
+    fn discover(&mut self, disabled: &[String], enabled: &[String]) {
         let mut seen = std::collections::HashSet::new();
         for root in crate::paths::resource_dirs("plugins") {
             let Ok(rd) = std::fs::read_dir(&root) else {
@@ -417,7 +579,11 @@ impl Host {
                 if !seen.insert(manifest.id.clone()) {
                     continue;
                 }
-                let enabled = !disabled.contains(&manifest.id);
+                let enabled = if manifest.enabled_by_default {
+                    !disabled.contains(&manifest.id)
+                } else {
+                    enabled.contains(&manifest.id)
+                };
                 let mut info = PluginInfo {
                     manifest,
                     dir,
@@ -597,11 +763,14 @@ impl Host {
     /// and how soon the app should wake up again for pending timers.
     pub fn poll(&self) -> (Vec<Action>, Option<Duration>) {
         while let Ok((id, result)) = self.http_rx.try_recv() {
-            let cb = self.shared.borrow_mut().http_callbacks.remove(&id);
-            if let Some(cb) = cb {
+            let cb = self.shared.borrow_mut().callbacks.remove(&id);
+            if let Some((plugin, cb)) = cb {
+                self.shared.borrow_mut().running = plugin;
                 let r = match result {
-                    Ok((status, body)) => cb.call::<()>((status, body, Value::Nil)),
-                    Err(e) => cb.call::<()>((0, Value::Nil, e)),
+                    Reply::Http(Ok((status, body))) => cb.call::<()>((status, body, Value::Nil)),
+                    Reply::Http(Err(e)) => cb.call::<()>((0, Value::Nil, e)),
+                    Reply::Download(Ok(())) => cb.call::<()>((true, Value::Nil)),
+                    Reply::Download(Err(e)) => cb.call::<()>((false, e)),
                 };
                 if let Err(e) = r {
                     self.shared
@@ -612,15 +781,16 @@ impl Host {
             }
         }
         let now = Instant::now();
-        let due: Vec<Function> = {
+        let due: Vec<(String, Function)> = {
             let mut sh = self.shared.borrow_mut();
             let (due, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut sh.timers)
                 .into_iter()
-                .partition(|(at, _)| *at <= now);
+                .partition(|(at, _, _)| *at <= now);
             sh.timers = keep;
-            due.into_iter().map(|(_, f)| f).collect()
+            due.into_iter().map(|(_, p, f)| (p, f)).collect()
         };
-        for f in due {
+        for (plugin, f) in due {
+            self.shared.borrow_mut().running = plugin;
             if let Err(e) = f.call::<()>(()) {
                 self.shared
                     .borrow_mut()
@@ -632,9 +802,35 @@ impl Host {
         let next = sh
             .timers
             .iter()
-            .map(|(at, _)| at.saturating_duration_since(now))
+            .map(|(at, _, _)| at.saturating_duration_since(now))
             .min();
         (std::mem::take(&mut sh.actions), next)
+    }
+
+    /// Passes the text typed into a plugin's text box to its callback.
+    pub fn answer(&self, id: u64, text: String) {
+        let cb = self.shared.borrow_mut().callbacks.remove(&id);
+        if let Some((plugin, cb)) = cb {
+            self.shared.borrow_mut().running = plugin;
+            if let Err(e) = cb.call::<()>(text) {
+                self.shared
+                    .borrow_mut()
+                    .log
+                    .push(format!("ask callback failed: {e}"));
+            }
+        }
+    }
+
+    /// Where downloads go, for `tet.music_dir` and `tet.album_folder`.
+    pub fn set_folders(&self, music_dir: PathBuf, album_folders: bool) {
+        let mut sh = self.shared.borrow_mut();
+        sh.music_dir = music_dir;
+        sh.album_folders = album_folders;
+    }
+
+    /// Status lines plugins set with `tet.status`, as (plugin id, text).
+    pub fn status_lines(&self) -> Vec<(String, String)> {
+        self.shared.borrow().status.clone()
     }
 
     pub fn log_lines(&self) -> Vec<String> {

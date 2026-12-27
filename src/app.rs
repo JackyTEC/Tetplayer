@@ -2,7 +2,7 @@
 //! plugins and the interface.
 
 use eframe::egui;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -31,7 +31,10 @@ pub struct Core {
     pub analysing: HashSet<i64>,
     pub plugin_commands: Vec<(usize, String, String)>,
     /// (id, name, version, description, error)
-    pub plugins: Vec<(String, String, String, String, Option<String>)>,
+    /// (id, name, version and author, description, error, on by default)
+    pub plugins: Vec<(String, String, String, String, Option<String>, bool)>,
+    /// What plugins are busy with, shown in the sidebar.
+    pub plugin_status: Vec<String>,
     pub plugin_log: Vec<String>,
     pub media_available: bool,
     pub download: crate::ytdlp::State,
@@ -62,6 +65,9 @@ pub struct App {
     /// Imports waiting for the running one; true for those you started,
     /// which follow the import setting.
     pending_imports: Vec<(PathBuf, bool)>,
+    /// Details plugins gave for files they asked to import, filled in once
+    /// the files are in the library.
+    plugin_fills: HashMap<PathBuf, Vec<(String, String)>>,
     user_lookups: HashSet<i64>,
     analysis_tx: crossbeam_channel::Sender<(i64, PathBuf)>,
     analysis_rx: crossbeam_channel::Receiver<(i64, Result<Analysis, String>)>,
@@ -152,7 +158,12 @@ impl App {
         let hwnd = None;
         let media = Media::new(hwnd, repainter(&ctx));
 
-        let host = plugins::Host::new(&settings.disabled_plugins, repainter(&ctx));
+        let host = plugins::Host::new(
+            &settings.disabled_plugins,
+            &settings.enabled_plugins,
+            repainter(&ctx),
+        );
+        host.set_folders(settings.download_folder(), settings.album_folders);
         let lookup = online::Worker::start(repainter(&ctx));
 
         let (analysis_tx, rx) = crossbeam_channel::unbounded::<(i64, PathBuf)>();
@@ -189,10 +200,12 @@ impl App {
                         by,
                         p.manifest.description.clone(),
                         p.error.clone(),
+                        p.manifest.enabled_by_default,
                     )
                 })
                 .collect(),
             plugin_commands: host.commands(),
+            plugin_status: Vec::new(),
             plugin_log: host.log_lines(),
             media_available: media.available(),
             lib,
@@ -234,6 +247,7 @@ impl App {
             lookup,
             import: None,
             pending_imports: Vec::new(),
+            plugin_fills: HashMap::new(),
             user_lookups: HashSet::new(),
             analysis_tx,
             analysis_rx,
@@ -310,10 +324,13 @@ impl App {
         let counted = self.counted;
         if let Some(tr) = self.core.lib.get_mut(id) {
             tr.listen_ms += listened;
-            if skipped && !counted && listened < 30_000 {
+            if skipped && listened < 30_000 {
                 tr.skip_count += 1;
             }
             let snapshot = tr.clone();
+            if counted {
+                let _ = self.core.lib.db.set_last_play_listened(id, listened);
+            }
             self.core.lib.save_stats(id);
             self.host.track_finished(&snapshot, listened, counted);
         }
@@ -331,21 +348,16 @@ impl App {
         if self.counted {
             return;
         }
+        // A play counts as soon as the song is actually playing.
         let Some(id) = self.core.current else { return };
-        let Some(tr) = self.core.lib.get(id) else {
+        let Some(tr) = self.core.lib.get_mut(id) else {
             return;
         };
-        let threshold = ((tr.duration_ms as f32 * self.core.settings.count_play_after) as u64)
-            .clamp(5_000, 240_000);
-        if self.listened_ms >= threshold {
-            self.counted = true;
-            if let Some(tr) = self.core.lib.get_mut(id) {
-                tr.play_count += 1;
-                tr.last_played = Some(crate::library::now());
-            }
-            let _ = self.core.lib.db.record_play(id, self.listened_ms);
-            self.core.lib.save_stats(id);
-        }
+        self.counted = true;
+        tr.play_count += 1;
+        tr.last_played = Some(crate::library::now());
+        let _ = self.core.lib.db.record_play(id, self.listened_ms);
+        self.core.lib.save_stats(id);
     }
 
     fn play_ids(&mut self, ids: Vec<i64>, start: usize, name: String) {
@@ -519,6 +531,9 @@ impl App {
                         || crate::fonts::has_cjk(&t.file_stem())
                 });
             let ids = self.core.lib.add_tracks(tracks);
+            if !self.plugin_fills.is_empty() {
+                self.fill_from_plugins(&ids);
+            }
             for id in &ids {
                 if let Some(t) = self.core.lib.get(*id) {
                     self.host.track_imported(t);
@@ -579,6 +594,51 @@ impl App {
                 self.pending_imports = rest;
                 self.start_import(next.into_iter().map(|(p, _)| p).collect(), false, by_user);
             }
+        }
+    }
+
+    /// Fills details a plugin gave with `tet.import`, where the file's tags
+    /// left them empty or they were only guessed from the file name. A
+    /// `cover` value is a picture file, used when the song has none.
+    fn fill_from_plugins(&mut self, ids: &[i64]) {
+        let mut changed = Vec::new();
+        for &id in ids {
+            let Some(path) = self.core.lib.get(id).map(|t| t.path.clone()) else {
+                continue;
+            };
+            let Some(fields) = self.plugin_fills.remove(&path) else {
+                continue;
+            };
+            let mut cover = None;
+            if let Some(tr) = self.core.lib.get_mut(id) {
+                for (field, value) in fields {
+                    if field == "cover" {
+                        if tr.cover.is_none() {
+                            cover = std::fs::read(&value).ok();
+                        }
+                    } else if (tr.get_field(&field).is_empty()
+                        || tr.origins.get(&field).map(String::as_str) == Some(origin::FILENAME))
+                        && tr.set_field(&field, &value)
+                    {
+                        tr.origins.insert(field, "plugin".into());
+                    }
+                }
+                if let Some(key) = cover
+                    .as_deref()
+                    .and_then(|b| crate::covers::store(b, false))
+                {
+                    tr.cover = Some(key);
+                    tr.origins.insert("cover".into(), "plugin".into());
+                }
+            }
+            self.core.lib.save(id);
+            let embed = cover
+                .as_deref()
+                .and_then(|b| crate::covers::prepare_embed(b, false, 1200));
+            changed.push((id, embed));
+        }
+        for (id, embed) in changed {
+            self.write_files(&[id], embed, false);
         }
     }
 
@@ -877,10 +937,38 @@ impl App {
                         }
                     }
                 }
+                plugins::Action::Ask { id, title, label } => {
+                    self.ui.dialog = Some(Dialog::Name(
+                        crate::ui::dialogs::NameDialog::plugin_ask(id, title, label),
+                    ));
+                }
+                plugins::Action::Import(items) => {
+                    let mut paths = Vec::new();
+                    for (path, fields) in items {
+                        if !path.is_file() {
+                            log::warn!(
+                                "plugin asked to import {}, which isn't there",
+                                path.display()
+                            );
+                            continue;
+                        }
+                        if !fields.is_empty() {
+                            self.plugin_fills.insert(path.clone(), fields);
+                        }
+                        paths.push(path);
+                    }
+                    self.start_import(paths, true, false);
+                }
             }
         }
         self.core.plugin_commands = self.host.commands();
         self.core.plugin_log = self.host.log_lines();
+        self.core.plugin_status = self
+            .host
+            .status_lines()
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
         if self.core.lib.revision != self.plugin_rev && !self.host.is_empty() {
             self.plugin_rev = self.core.lib.revision;
             self.host.set_tracks(&self.core.lib.tracks);
@@ -1171,6 +1259,7 @@ impl App {
                 }
                 Err(e) => log::warn!("create playlist: {e}"),
             },
+            Cmd::PluginAnswer(id, text) => self.host.answer(id, text),
             Cmd::RenamePlaylist(id, name) => {
                 let _ = self.core.lib.db.rename_playlist(id, &name);
                 self.core.lib.reload_playlists();
@@ -1690,7 +1779,8 @@ impl App {
             self.refresh_tools();
         }
         let s = &self.core.settings;
-        if old.disabled_plugins != s.disabled_plugins {
+        self.host.set_folders(s.download_folder(), s.album_folders);
+        if old.disabled_plugins != s.disabled_plugins || old.enabled_plugins != s.enabled_plugins {
             self.ui.toast(t("settings.restart_plugins"));
         }
         self.settings_dirty = Some(Instant::now());

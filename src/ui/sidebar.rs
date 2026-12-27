@@ -216,6 +216,11 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                 }
             },
         );
+        for line in &core.plugin_status {
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(egui::RichText::new(line).color(pal.text_muted)).truncate())
+                .on_hover_text(line);
+        }
         if let Some((done, total)) = core.import_progress {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
