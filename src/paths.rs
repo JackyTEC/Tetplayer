@@ -111,3 +111,39 @@ pub fn plugin_data_dir(plugin_id: &str) -> PathBuf {
     let _ = std::fs::create_dir_all(&d);
     d
 }
+
+/// True when two paths name the same folder. Windows paths ignore case and
+/// accept either slash.
+pub fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let norm = |p: &std::path::Path| {
+        let s = p.to_string_lossy().replace('\\', "/");
+        let s = s.trim_end_matches('/').to_string();
+        if cfg!(windows) {
+            s.to_lowercase()
+        } else {
+            s
+        }
+    };
+    norm(a) == norm(b)
+}
+
+/// `path`, or `name (2).ext`, `name (3).ext`... if that is taken.
+pub fn free_path(path: &std::path::Path) -> std::path::PathBuf {
+    if !path.exists() {
+        return path.to_path_buf();
+    }
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (2..)
+        .map(|n| path.with_file_name(format!("{stem} ({n}){ext}")))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// True when `path` is inside the folder `dir`, at any depth.
+pub fn is_inside(path: &std::path::Path, dir: &std::path::Path) -> bool {
+    path.ancestors().skip(1).any(|a| same_dir(a, dir))
+}

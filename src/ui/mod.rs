@@ -520,6 +520,15 @@ pub fn centered_row(ui: &mut Ui, id: impl std::hash::Hash, add: impl FnOnce(&mut
     }
 }
 
+/// The empty library's explanation, which depends on the import setting.
+pub fn library_body(core: &Core) -> String {
+    match core.settings.import_mode {
+        crate::settings::ImportMode::Leave => t("empty.library_body"),
+        crate::settings::ImportMode::Copy => t("empty.library_body_copy"),
+        crate::settings::ImportMode::Move => t("empty.library_body_move"),
+    }
+}
+
 pub fn empty_state(ui: &mut Ui, heading: &str, body: &str, out: &mut Vec<Cmd>, show_import: bool) {
     ui.add_space(ui.available_height() * 0.22);
     ui.vertical_centered(|ui| {

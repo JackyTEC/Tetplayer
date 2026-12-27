@@ -20,6 +20,19 @@ pub enum CjkFont {
     Never,
 }
 
+/// What happens to files you import.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImportMode {
+    /// Read them where they are.
+    #[default]
+    Leave,
+    /// Copy them into the Tetplayer folder; the originals stay.
+    Copy,
+    /// Move them into the Tetplayer folder.
+    Move,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -51,6 +64,8 @@ pub struct Settings {
     pub download_folder: Option<PathBuf>,
     /// Keep songs in the download folder in one folder per album.
     pub album_folders: bool,
+    /// Whether imported files are copied or moved into the download folder.
+    pub import_mode: ImportMode,
     pub download_format: crate::ytdlp::Format,
     /// Full path to yt-dlp, if it is somewhere Tetplayer cannot find.
     pub ytdlp_path: String,
@@ -86,6 +101,7 @@ impl Default for Settings {
             save_to_files: true,
             download_folder: None,
             album_folders: true,
+            import_mode: ImportMode::Leave,
             download_format: crate::ytdlp::Format::Opus,
             ytdlp_path: String::new(),
             proxy: String::new(),

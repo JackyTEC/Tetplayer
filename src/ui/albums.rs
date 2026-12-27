@@ -186,7 +186,7 @@ pub fn grid_page(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>)
         super::empty_state(
             ui,
             &t("empty.library_title"),
-            &t("empty.library_body"),
+            &super::library_body(core),
             out,
             true,
         );
@@ -378,7 +378,7 @@ pub fn artists_page(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cm
         super::empty_state(
             ui,
             &t("empty.library_title"),
-            &t("empty.library_body"),
+            &super::library_body(core),
             out,
             true,
         );

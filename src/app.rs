@@ -15,7 +15,7 @@ use crate::metadata::online::{self, Outcome, Query};
 use crate::player::queue::Queue;
 use crate::player::{Engine, State, Status};
 use crate::plugins;
-use crate::settings::{CjkFont, Repeat, Settings};
+use crate::settings::{CjkFont, ImportMode, Repeat, Settings};
 use crate::ui::{self, Cmd, Dialog, UiState, View};
 
 /// Read-only state the interface draws from.
@@ -59,7 +59,9 @@ pub struct App {
     host: plugins::Host,
     lookup: online::Worker,
     import: Option<Import>,
-    pending_imports: Vec<PathBuf>,
+    /// Imports waiting for the running one; true for those you started,
+    /// which follow the import setting.
+    pending_imports: Vec<(PathBuf, bool)>,
     user_lookups: HashSet<i64>,
     analysis_tx: crossbeam_channel::Sender<(i64, PathBuf)>,
     analysis_rx: crossbeam_channel::Receiver<(i64, Result<Analysis, String>)>,
@@ -258,7 +260,7 @@ impl App {
             deferred_moves: Default::default(),
         };
         app.refresh_tools();
-        app.start_import(from_args, false);
+        app.start_import(from_args, false, true);
         app
     }
 
@@ -454,12 +456,15 @@ impl App {
 
     // --- import and lookup ----------------------------------------------
 
-    fn start_import(&mut self, paths: Vec<PathBuf>, force: bool) {
+    /// `by_user` is true for files and folders you chose or dropped: those
+    /// follow the import setting. Rescans and downloads never copy or move.
+    fn start_import(&mut self, paths: Vec<PathBuf>, force: bool, by_user: bool) {
         if paths.is_empty() {
             return;
         }
         if self.import.is_some() {
-            self.pending_imports.extend(paths);
+            self.pending_imports
+                .extend(paths.into_iter().map(|p| (p, by_user)));
             return;
         }
         let known = if force {
@@ -472,7 +477,13 @@ impl App {
                 .map(|t| (t.path.clone(), t.modified))
                 .collect()
         };
-        self.import = Some(Import::start(paths, known, repainter(&self.ctx)));
+        let s = &self.core.settings;
+        let place = (by_user && s.import_mode != ImportMode::Leave).then(|| import::Placement {
+            root: s.download_folder(),
+            album_folders: s.album_folders,
+            move_files: s.import_mode == ImportMode::Move,
+        });
+        self.import = Some(Import::start(paths, known, place, repainter(&self.ctx)));
         self.core.import_progress = Some((0, 0));
     }
 
@@ -560,9 +571,13 @@ impl App {
                     self.submit_lookup(id, false);
                 }
             }
-            if !self.pending_imports.is_empty() {
-                let next = std::mem::take(&mut self.pending_imports);
-                self.start_import(next, false);
+            if let Some(&(_, by_user)) = self.pending_imports.first() {
+                // One kind at a time; the rest wait for the next round.
+                let (next, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending_imports)
+                    .into_iter()
+                    .partition(|(_, u)| *u == by_user);
+                self.pending_imports = rest;
+                self.start_import(next.into_iter().map(|(p, _)| p).collect(), false, by_user);
             }
         }
     }
@@ -744,7 +759,7 @@ impl App {
                             .or(Some(first.clone()));
                         self.settings_dirty = Some(Instant::now());
                     }
-                    self.start_import(paths, false);
+                    self.start_import(paths, false, true);
                 }
                 Picked::Cover(ids, path) => {
                     let bytes = std::fs::read(&path).ok();
@@ -916,7 +931,7 @@ impl App {
                 .collect()
         });
         if !dropped.is_empty() {
-            self.start_import(dropped, false);
+            self.start_import(dropped, false, true);
         }
         self.ctx.input_mut(|i| {
             use egui::{Key, KeyboardShortcut, Modifiers};
@@ -1144,7 +1159,7 @@ impl App {
                     .map(|t| t.path.clone())
                     .filter(|p| p.exists())
                     .collect();
-                self.start_import(paths, true);
+                self.start_import(paths, true, false);
             }
             Cmd::NewPlaylist { name, tracks } => match self.core.lib.db.create_playlist(&name) {
                 Ok(id) => {
@@ -1460,7 +1475,7 @@ impl App {
                         .unwrap_or_default();
                     self.ui.toast(tf("download.saved", &[("name", &name)]));
                     self.dl_pending = Some((path.clone(), self.dl_lookup_after));
-                    self.start_import(vec![path.clone()], true);
+                    self.start_import(vec![path.clone()], true, false);
                     self.core.download = State::Done { path, warning };
                 }
                 Msg::Done(Err(e)) => {
@@ -1579,13 +1594,15 @@ impl App {
                 continue;
             };
             // Only the download folder itself and the album folders in it.
-            let in_root =
-                same_dir(&parent, &root) || parent.parent().is_some_and(|g| same_dir(g, &root));
+            let in_root = crate::paths::same_dir(&parent, &root)
+                || parent
+                    .parent()
+                    .is_some_and(|g| crate::paths::same_dir(g, &root));
             if !in_root {
                 continue;
             }
             let target_dir = self.core.settings.album_folder(&tr.album);
-            if same_dir(&parent, &target_dir) {
+            if crate::paths::same_dir(&parent, &target_dir) {
                 continue;
             }
             // The file is open while it plays; move it once it stops.
@@ -1600,13 +1617,13 @@ impl App {
                 log::warn!("Could not create {}: {e}", target_dir.display());
                 continue;
             }
-            let target = free_path(&target_dir.join(name));
+            let target = crate::paths::free_path(&target_dir.join(name));
             match std::fs::rename(&tr.path, &target) {
                 Ok(()) => {
                     self.core.lib.set_path(id, target);
                     moved += 1;
                     // Leave no empty album folders behind.
-                    if !same_dir(&parent, &root) {
+                    if !crate::paths::same_dir(&parent, &root) {
                         let _ = std::fs::remove_dir(&parent);
                     }
                 }
@@ -1713,37 +1730,6 @@ fn open_url(url: &str) {
     if let Err(e) = r {
         log::warn!("Could not open {url}: {e}");
     }
-}
-
-/// True when two paths name the same folder. Windows paths ignore case and
-/// accept either slash.
-fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
-    let norm = |p: &std::path::Path| {
-        let s = p.to_string_lossy().replace('\\', "/");
-        let s = s.trim_end_matches('/').to_string();
-        if cfg!(windows) {
-            s.to_lowercase()
-        } else {
-            s
-        }
-    };
-    norm(a) == norm(b)
-}
-
-/// `path`, or `name (2).ext`, `name (3).ext`... if that is taken.
-fn free_path(path: &std::path::Path) -> std::path::PathBuf {
-    if !path.exists() {
-        return path.to_path_buf();
-    }
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let ext = path
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-    (2..)
-        .map(|n| path.with_file_name(format!("{stem} ({n}){ext}")))
-        .find(|p| !p.exists())
-        .unwrap_or_else(|| path.to_path_buf())
 }
 
 fn show_in_folder(path: &std::path::Path) {

@@ -2,7 +2,7 @@ use eframe::egui::{self, RichText, Ui};
 
 use super::{muted, palette, secondary_button, strong, title, Cmd, Dialog, UiState};
 use crate::app::Core;
-use crate::i18n::{t, tn};
+use crate::i18n::{t, tf, tn};
 use crate::settings::CjkFont;
 
 fn heading(ui: &mut Ui, text: &str) {
@@ -215,6 +215,36 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
             ui.add_space(6.0);
             ui.checkbox(&mut draft.save_to_files, t("settings.save_to_files"));
             hint(ui, &t("settings.save_to_files_hint"));
+            ui.add_space(12.0);
+            ui.label(t("settings.import_mode"));
+            ui.add_space(2.0);
+            {
+                use crate::settings::ImportMode;
+                ui.radio_value(
+                    &mut draft.import_mode,
+                    ImportMode::Leave,
+                    t("settings.import_leave"),
+                );
+                ui.radio_value(
+                    &mut draft.import_mode,
+                    ImportMode::Copy,
+                    t("settings.import_copy"),
+                );
+                ui.radio_value(
+                    &mut draft.import_mode,
+                    ImportMode::Move,
+                    t("settings.import_move"),
+                );
+            }
+            if draft.import_mode != crate::settings::ImportMode::Leave {
+                hint(
+                    ui,
+                    &tf(
+                        "settings.import_where",
+                        &[("folder", &draft.download_folder().display().to_string())],
+                    ),
+                );
+            }
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 if secondary_button(ui, None, &t("settings.rescan")).clicked() {

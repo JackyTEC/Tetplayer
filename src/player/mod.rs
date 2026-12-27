@@ -1,6 +1,7 @@
 //! Audio output. One thread owns the output device and the current sink; the
 //! UI talks to it through a channel and reads a shared status.
 
+pub mod buffered;
 pub mod queue;
 pub mod source;
 
@@ -91,11 +92,18 @@ impl Engine {
     }
 }
 
+/// How long the device stays open with nothing playing.
+const IDLE_CLOSE: Duration = Duration::from_secs(30);
+
 fn run(rx: Receiver<Cmd>, status: Arc<Mutex<Status>>, repaint: impl Fn()) {
     // Opened lazily so the app starts even without an audio device.
     let mut output: Option<(rodio::OutputStream, rodio::OutputStreamHandle)> = None;
     let mut sink: Option<rodio::Sink> = None;
     let mut volume = 0.5f32;
+    // While the device is open it is sent silence. Close it when nothing has
+    // played for a while, so other apps (and Bluetooth headphones) are not
+    // kept busy by an idle player.
+    let mut idle_since: Option<std::time::Instant> = None;
 
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
@@ -120,8 +128,9 @@ fn run(rx: Receiver<Cmd>, status: Arc<Mutex<Status>>, repaint: impl Fn()) {
                         }
                     }
                     let handle = &output.as_ref().unwrap().1;
-                    let src = match source::TrackSource::open(&path, gain_db) {
-                        Ok(s) => s,
+                    // Gain is applied by the buffer, after decoding.
+                    let src = match source::TrackSource::open(&path, 0.0) {
+                        Ok(s) => buffered::Buffered::new(s, gain_db),
                         Err(e) => {
                             let mut s = status.lock().unwrap();
                             s.error = Some(format!("{}: {e}", path.display()));
@@ -195,6 +204,16 @@ fn run(rx: Receiver<Cmd>, status: Arc<Mutex<Status>>, repaint: impl Fn()) {
             },
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
+        }
+
+        if sink.is_none() && output.is_some() {
+            let since = *idle_since.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() >= IDLE_CLOSE {
+                output = None;
+                idle_since = None;
+            }
+        } else {
+            idle_since = None;
         }
 
         if let Some(s) = &sink {
