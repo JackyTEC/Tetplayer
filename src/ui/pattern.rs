@@ -1,6 +1,6 @@
 //! Optional patterns drawn faintly across the top bar, like the backgrounds
 //! Word and Outlook offer. They are plain lines and dots in the highlight
-//! colour, fading in from the left so the controls stay easy to read.
+//! colour, evenly across the whole top bar.
 
 use eframe::egui::{self, pos2, Color32, Painter, Pos2, Rect, Shape, Stroke};
 
@@ -19,19 +19,9 @@ impl Rng {
     }
 }
 
-/// Where across the bar the pattern is strongest. Past it the pattern fades
-/// again, so the volume and menu controls at the right stay clear.
-const PEAK: f32 = 0.74;
-
-/// How strongly to draw at `x`: nothing at the far left, full at `PEAK`,
-/// faint again at the right edge.
-fn fade(rect: Rect, x: f32) -> f32 {
-    let t = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-    if t <= PEAK {
-        (t / PEAK).powf(1.6)
-    } else {
-        0.25 + 0.75 * ((1.0 - t) / (1.0 - PEAK)).powf(1.4)
-    }
+/// How strongly to draw at `x`: the same across the whole bar.
+fn fade(_rect: Rect, _x: f32) -> f32 {
+    1.0
 }
 
 fn with_alpha(c: Color32, a: f32) -> Color32 {
@@ -51,7 +41,7 @@ pub fn paint(painter: &Painter, rect: Rect, name: &str, color: Color32, strength
             // Traces that run across, bend at 45 degrees and end in a pad.
             let cell = 14.0;
             let rows = (rect.height() / cell) as i32 + 1;
-            let mut x = rect.left() + rect.width() * 0.25;
+            let mut x = rect.left();
             while x < rect.right() {
                 let y0 = rect.top() + (rng.next() * rows as f32).floor() * cell + cell / 2.0;
                 let run = cell * (2.0 + (rng.next() * 6.0).floor());
@@ -75,7 +65,7 @@ pub fn paint(painter: &Painter, rect: Rect, name: &str, color: Color32, strength
                 let len = 120.0 + rng.next() * 160.0;
                 let phase = rng.next() * std::f32::consts::TAU;
                 let mut points: Vec<Pos2> = Vec::new();
-                let mut x = rect.left() + rect.width() * 0.2;
+                let mut x = rect.left();
                 while x <= rect.right() + 6.0 {
                     let y = base + amp * (x / len * std::f32::consts::TAU + phase).sin();
                     points.push(pos2(x, y));
@@ -97,7 +87,7 @@ pub fn paint(painter: &Painter, rect: Rect, name: &str, color: Color32, strength
             let mut y = rect.top() - h;
             while y < rect.bottom() {
                 let shift = if row % 2 == 0 { 0.0 } else { side / 2.0 };
-                let mut x = rect.left() + rect.width() * 0.3 - shift;
+                let mut x = rect.left() - shift;
                 while x < rect.right() {
                     let up = [
                         pos2(x, y + h),
@@ -129,14 +119,11 @@ pub fn paint(painter: &Painter, rect: Rect, name: &str, color: Color32, strength
             while y < rect.bottom() {
                 let mut x = rect.left() + if row % 2 == 0 { 0.0 } else { gap / 2.0 };
                 while x < rect.right() {
-                    let f = fade(rect, x);
-                    if f > 0.02 {
-                        shapes.push(Shape::circle_filled(
-                            pos2(x, y),
-                            0.4 + 1.2 * f,
-                            with_alpha(color, (0.35 + 0.65 * f) * strength),
-                        ));
-                    }
+                    shapes.push(Shape::circle_filled(
+                        pos2(x, y),
+                        1.2,
+                        with_alpha(color, strength),
+                    ));
                     x += gap;
                 }
                 y += gap;
@@ -145,7 +132,7 @@ pub fn paint(painter: &Painter, rect: Rect, name: &str, color: Color32, strength
         }
         "rain" => {
             // Short diagonal strokes of different lengths.
-            let mut x = rect.left() + rect.width() * 0.2;
+            let mut x = rect.left();
             while x < rect.right() {
                 let y = rect.top() + rng.next() * rect.height();
                 let len = 8.0 + rng.next() * 22.0;
@@ -176,14 +163,8 @@ pub fn preview(ui: &mut egui::Ui, name: &str, color: Color32, selected: bool) ->
             pal.text_muted,
         );
     } else {
-        // Show the right-hand end, where the pattern is strongest: paint it
-        // over a wider area that ends here, clipped to the preview.
         let inner = rect.shrink(2.0);
-        let wide = Rect::from_min_max(
-            pos2(inner.right() - inner.width() * 3.0, inner.top()),
-            inner.max,
-        );
-        paint(&ui.painter().with_clip_rect(inner), wide, name, color, 0.9);
+        paint(&ui.painter().with_clip_rect(inner), inner, name, color, 0.9);
     }
     let stroke = if selected {
         Stroke::new(2.0_f32, pal.accent)

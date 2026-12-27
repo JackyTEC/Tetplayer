@@ -45,6 +45,7 @@ const CHOICES: &[(&str, &str, &str)] = &[
     ("Cambria", "cambria.ttc", "cambriab.ttf"),
     ("Candara", "candara.ttf", "candarab.ttf"),
     ("Consolas", "consola.ttf", "consolab.ttf"),
+    ("Courier New", "cour.ttf", "courbd.ttf"),
     ("Corbel", "corbel.ttf", "corbelb.ttf"),
     ("Georgia", "georgia.ttf", "georgiab.ttf"),
     ("Tahoma", "tahoma.ttf", "tahomabd.ttf"),
@@ -56,12 +57,16 @@ const CHOICES: &[(&str, &str, &str)] = &[
 #[cfg(target_os = "linux")]
 const CHOICES: &[&str] = &[
     "Cantarell",
+    "Courier Prime",
     "DejaVu Sans",
+    "DejaVu Sans Mono",
     "DejaVu Serif",
     "Fira Sans",
     "IBM Plex Sans",
     "Liberation Sans",
+    "Liberation Mono",
     "Liberation Serif",
+    "Nimbus Mono PS",
     "Noto Sans",
     "Noto Serif",
     "Open Sans",
@@ -267,6 +272,75 @@ fn load(found: &Found) -> Option<FontData> {
     Some(fd)
 }
 
+/// Where a font puts its letters, as fractions of the ascent-to-descent
+/// height that egui sizes fonts by.
+#[derive(Clone, Copy, Debug)]
+struct Shape {
+    /// Ascent (above the baseline).
+    ascent: f32,
+    /// Descent (below the baseline, negative).
+    descent: f32,
+    /// Height of a capital H.
+    cap: f32,
+}
+
+fn shape_of(bytes: &[u8], index: u32) -> Option<Shape> {
+    use ab_glyph::Font;
+    let f = ab_glyph::FontRef::try_from_slice_and_index(bytes, index).ok()?;
+    let (asc, desc) = (f.ascent_unscaled(), f.descent_unscaled());
+    let span = asc - desc;
+    let outline = f.outline(f.glyph_id('H'))?;
+    let cap = (outline.bounds.max.y - outline.bounds.min.y).abs();
+    (span > 0.0 && cap > 0.0).then_some(Shape {
+        ascent: asc / span,
+        descent: desc / span,
+        cap: cap / span,
+    })
+}
+
+/// Reads a font file's shape without keeping it in memory.
+fn measure(found: &Found) -> Option<Shape> {
+    let file = std::fs::File::open(&found.path).ok()?;
+    // SAFETY: as in `load`; the map is dropped before returning.
+    let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    shape_of(&map, found.index)
+}
+
+/// The system font's shape, which chosen fonts are matched to.
+fn reference() -> Option<Shape> {
+    static REF: std::sync::OnceLock<Option<Shape>> = std::sync::OnceLock::new();
+    *REF.get_or_init(|| regular().as_ref().and_then(measure))
+}
+
+/// Scales and shifts a font's letters so capitals are as tall, and sit as
+/// high, as in the system font. Fonts differ a lot here (Courier's letters
+/// are small and low), and without this the text jumps around and changes
+/// size when the font is changed. egui applies this to the drawing only, so
+/// line heights and the layout stay the same.
+fn matching_tweak(font: Shape, reference: Shape) -> egui::FontTweak {
+    let scale = (reference.cap / font.cap).clamp(0.8, 1.25);
+    // Where the middle of a capital ends up, measured from the top of the
+    // row in font sizes: the baseline sits at the ascent; egui moves scaled
+    // glyphs by (1 - scale) / 2 of (ascent + descent) to keep them centred.
+    let natural =
+        font.ascent - (1.0 - scale) * 0.5 * (font.ascent + font.descent) - scale * font.cap / 2.0;
+    let wanted = reference.ascent - reference.cap / 2.0;
+    egui::FontTweak {
+        scale,
+        y_offset_factor: wanted - natural,
+        ..Default::default()
+    }
+}
+
+/// `load`, with the letters matched to the system font's.
+fn load_matched(found: &Found, reference: Option<Shape>) -> Option<FontData> {
+    let mut fd = load(found)?;
+    if let (Some(font), Some(r)) = (shape_of(&fd.font, fd.index), reference) {
+        fd.tweak = matching_tweak(font, r);
+    }
+    Some(fd)
+}
+
 /// True if the text contains Chinese, Japanese or Korean characters.
 pub fn has_cjk(s: &str) -> bool {
     s.chars().any(|c| {
@@ -284,12 +358,15 @@ pub fn has_cjk(s: &str) -> bool {
 /// when it is empty or not installed.
 pub fn install(ctx: &egui::Context, with_cjk: bool, family: &str) {
     let mut fonts = FontDefinitions::default();
-    let (regular, strong) = match (!family.is_empty()).then(|| chosen(family)).flatten() {
+    let picked = (!family.is_empty()).then(|| chosen(family)).flatten();
+    // The system font needs no matching; a chosen one is matched to it.
+    let reference = picked.as_ref().and_then(|_| reference());
+    let (regular, strong) = match picked {
         Some((r, b)) => (Some(r), b),
         None => (regular(), strong()),
     };
 
-    if let Some(fd) = regular.as_ref().and_then(load) {
+    if let Some(fd) = regular.as_ref().and_then(|f| load_matched(f, reference)) {
         fonts.font_data.insert("system".into(), Arc::new(fd));
         fonts
             .families
@@ -299,7 +376,7 @@ pub fn install(ctx: &egui::Context, with_cjk: bool, family: &str) {
     }
 
     let mut strong_stack: Vec<String> = Vec::new();
-    if let Some(fd) = strong.as_ref().and_then(load) {
+    if let Some(fd) = strong.as_ref().and_then(|f| load_matched(f, reference)) {
         fonts.font_data.insert("system-strong".into(), Arc::new(fd));
         strong_stack.push("system-strong".into());
     }
@@ -328,4 +405,37 @@ pub fn install(ctx: &egui::Context, with_cjk: bool, family: &str) {
         .families
         .insert(FontFamily::Name("strong".into()), strong_stack);
     ctx.set_fonts(fonts);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A matched font's capitals end up the reference's height and centred
+    /// where the reference's are.
+    #[test]
+    fn matching_lines_up_capitals() {
+        let reference = Shape {
+            ascent: 0.81,
+            descent: -0.19,
+            cap: 0.52,
+        };
+        // Courier-like: small capitals, sitting low.
+        let font = Shape {
+            ascent: 0.73,
+            descent: -0.27,
+            cap: 0.42,
+        };
+        let t = matching_tweak(font, reference);
+        let cap = t.scale * font.cap;
+        assert!((cap - reference.cap).abs() < 1e-4 || t.scale == 1.25);
+        let centre = font.ascent
+            - (1.0 - t.scale) * 0.5 * (font.ascent + font.descent)
+            - t.scale * font.cap / 2.0
+            + t.y_offset_factor;
+        assert!((centre - (reference.ascent - reference.cap / 2.0)).abs() < 1e-4);
+        // The same font needs nothing.
+        let same = matching_tweak(reference, reference);
+        assert!((same.scale - 1.0).abs() < 1e-6 && same.y_offset_factor.abs() < 1e-6);
+    }
 }

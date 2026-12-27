@@ -11,6 +11,9 @@ rust-version = "1.89"
 # UI. eframe with the glow (OpenGL) backend only: lighter than wgpu.
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "wayland", "x11", "accesskit"] }
 egui_extras = { version = "0.31", default-features = false }
+# Font measurements, to make chosen fonts sit like the default one. The same
+# version egui uses, so it adds nothing to the build.
+ab_glyph = "0.2.33"
 
 # Audio playback (cpal + symphonia decoders).
 rodio = { version = "0.20", default-features = false }

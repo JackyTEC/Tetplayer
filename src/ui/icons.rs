@@ -61,17 +61,23 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             ));
         }
         Icon::Pause => {
+            // Snap both bars to whole pixels with the same width. At
+            // fractional positions the edges are blended differently and
+            // one bar looks fatter than the other.
+            let ppp = painter.pixels_per_point();
+            let snap = |v: f32| (v * ppp).round() / ppp;
+            let bar = (w * 0.2 * ppp).round().max(1.0) / ppp;
+            let top = snap(p(r, 0.0, 0.16).y);
+            let bottom = snap(p(r, 0.0, 0.84).y);
             let cr = egui::CornerRadius::same((w * 0.06) as u8);
-            painter.rect_filled(
-                Rect::from_min_max(p(r, 0.22, 0.16), p(r, 0.42, 0.84)),
-                cr,
-                color,
-            );
-            painter.rect_filled(
-                Rect::from_min_max(p(r, 0.58, 0.16), p(r, 0.78, 0.84)),
-                cr,
-                color,
-            );
+            for x in [0.22, 0.58] {
+                let left = snap(p(r, x, 0.0).x);
+                painter.rect_filled(
+                    Rect::from_min_max(egui::pos2(left, top), egui::pos2(left + bar, bottom)),
+                    cr,
+                    color,
+                );
+            }
         }
         Icon::Next | Icon::Previous => {
             let flip = icon == Icon::Previous;
