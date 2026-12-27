@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, vec2, RichText};
 
-use super::{muted, palette, Cmd, Dialog, UiState};
+use super::{muted, Cmd, Dialog, UiState};
 use crate::app::Core;
 use crate::i18n::{t, tn};
 use crate::library::track::EDITABLE_FIELDS;
@@ -325,21 +325,29 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     ui.add(egui::Label::new(&text).wrap());
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new(&ok_label).color(pal.accent_text))
-                                    .fill(palette(ui).danger),
-                            )
-                            .clicked()
-                        {
-                            confirmed = true;
-                        }
-                        if ui.button(t("common.cancel")).clicked() {
-                            keep = false;
-                        }
-                    });
+                    ui.add_space(16.0);
+                    // Same order as the other dialogs: main action on the right.
+                    let row = vec2(ui.available_width(), 32.0);
+                    ui.allocate_ui_with_layout(
+                        row,
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(&ok_label).color(pal.accent_text),
+                                    )
+                                    .fill(pal.danger),
+                                )
+                                .clicked()
+                            {
+                                confirmed = true;
+                            }
+                            if ui.button(t("common.cancel")).clicked() {
+                                keep = false;
+                            }
+                        },
+                    );
                 });
             if confirmed {
                 out.push(cmd);

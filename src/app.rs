@@ -86,6 +86,8 @@ pub struct App {
     ytdlp_tried: bool,
     /// Tag writes held back because the song is playing right now.
     deferred_writes: std::collections::HashMap<i64, Option<Vec<u8>>>,
+    /// Songs to move into their album folder once they stop playing.
+    deferred_moves: std::collections::HashSet<i64>,
 }
 
 fn repainter(ctx: &egui::Context) -> impl Fn() + Send + Sync + Clone + 'static {
@@ -131,7 +133,7 @@ impl App {
             CjkFont::Never => false,
             CjkFont::Auto => lib.has_cjk() || crate::fonts::has_cjk(&crate::i18n::t("meta.name")),
         };
-        crate::fonts::install(&ctx, cjk);
+        crate::fonts::install(&ctx, cjk, &settings.font);
 
         let engine = Engine::start(repainter(&ctx));
         engine.set_volume(if settings.muted { 0.0 } else { settings.volume });
@@ -253,6 +255,7 @@ impl App {
             js_tried: false,
             ytdlp_tried: false,
             deferred_writes: Default::default(),
+            deferred_moves: Default::default(),
         };
         app.refresh_tools();
         app.start_import(from_args, false);
@@ -531,7 +534,7 @@ impl App {
                 imp.imported.extend(ids);
             }
             if needs_cjk {
-                crate::fonts::install(&self.ctx, true);
+                crate::fonts::install(&self.ctx, true, &self.core.settings.font);
                 self.cjk_loaded = true;
             }
         }
@@ -1099,8 +1102,13 @@ impl App {
                     show_in_folder(&tr.path);
                 }
             }
-            Cmd::OpenUrl(u) => open_external(&u),
+            Cmd::OpenUrl(u) => open_url(&u),
             Cmd::OpenDataFolder => open_external(&crate::paths::data_dir().to_string_lossy()),
+            Cmd::SortIntoAlbumFolders => {
+                let ids: Vec<i64> = self.core.lib.tracks.iter().map(|t| t.id).collect();
+                let moved = self.place_files(&ids);
+                self.ui.toast(tn("settings.sorted_folders", moved as u64));
+            }
             Cmd::Remove(ids) => {
                 if self.core.current.map(|c| ids.contains(&c)).unwrap_or(false) {
                     self.finish_current(true);
@@ -1195,7 +1203,36 @@ impl App {
                     }
                 }
             }
-            Cmd::SetAlbum { ids, album, artist } => {
+            Cmd::SetAlbum {
+                mut ids,
+                album,
+                artist,
+            } => {
+                // Songs without an album artist are grouped by folder, so a
+                // song added from elsewhere would make a second album with
+                // the same name. Give the album's songs the album artist too.
+                let added = ids.len() as u64;
+                if !artist.is_empty() {
+                    let existing: Vec<i64> = self
+                        .core
+                        .lib
+                        .albums
+                        .iter()
+                        .filter(|a| a.title == album && a.artist == artist)
+                        .flat_map(|a| a.tracks.iter().copied())
+                        .filter(|id| {
+                            self.core
+                                .lib
+                                .get(*id)
+                                .is_some_and(|t| t.album_artist.trim().is_empty())
+                        })
+                        .collect();
+                    for id in existing {
+                        if !ids.contains(&id) {
+                            ids.push(id);
+                        }
+                    }
+                }
                 for id in &ids {
                     if let Some(tr) = self.core.lib.get_mut(*id) {
                         tr.album = album.clone();
@@ -1210,7 +1247,7 @@ impl App {
                 self.core.lib.save_many(&ids);
                 self.write_files(&ids, None, false);
                 self.ui
-                    .toast(tn("album.added", ids.len() as u64).replace("{name}", &album));
+                    .toast(tn("album.added", added).replace("{name}", &album));
             }
             Cmd::SkipToUpcoming(offset) => {
                 self.finish_current(true);
@@ -1471,6 +1508,8 @@ impl App {
     /// the box in the edit dialog). The song that is playing is written once
     /// it stops, so the decoder is not reading a file being rewritten.
     fn write_files(&mut self, ids: &[i64], cover: Option<Vec<u8>>, force: bool) {
+        // Details may have changed the album, so tidy the folders too.
+        self.place_files(ids);
         if !force && !self.core.settings.save_to_files {
             return;
         }
@@ -1524,7 +1563,72 @@ impl App {
         Ok(())
     }
 
+    /// Moves songs kept in the download folder into the folder for their
+    /// album. Songs anywhere else are never moved. Returns how many moved.
+    fn place_files(&mut self, ids: &[i64]) -> usize {
+        if !self.core.settings.album_folders {
+            return 0;
+        }
+        let root = self.core.settings.download_folder();
+        let mut moved = 0;
+        for &id in ids {
+            let Some(tr) = self.core.lib.get(id) else {
+                continue;
+            };
+            let Some(parent) = tr.path.parent().map(|p| p.to_path_buf()) else {
+                continue;
+            };
+            // Only the download folder itself and the album folders in it.
+            let in_root =
+                same_dir(&parent, &root) || parent.parent().is_some_and(|g| same_dir(g, &root));
+            if !in_root {
+                continue;
+            }
+            let target_dir = self.core.settings.album_folder(&tr.album);
+            if same_dir(&parent, &target_dir) {
+                continue;
+            }
+            // The file is open while it plays; move it once it stops.
+            if Some(id) == self.core.current && self.core.status.state != State::Stopped {
+                self.deferred_moves.insert(id);
+                continue;
+            }
+            let Some(name) = tr.path.file_name() else {
+                continue;
+            };
+            if let Err(e) = std::fs::create_dir_all(&target_dir) {
+                log::warn!("Could not create {}: {e}", target_dir.display());
+                continue;
+            }
+            let target = free_path(&target_dir.join(name));
+            match std::fs::rename(&tr.path, &target) {
+                Ok(()) => {
+                    self.core.lib.set_path(id, target);
+                    moved += 1;
+                    // Leave no empty album folders behind.
+                    if !same_dir(&parent, &root) {
+                        let _ = std::fs::remove_dir(&parent);
+                    }
+                }
+                Err(e) => log::warn!("Could not move {}: {e}", tr.path.display()),
+            }
+        }
+        moved
+    }
+
     fn flush_deferred_writes(&mut self) {
+        let ready: Vec<i64> = self
+            .deferred_moves
+            .iter()
+            .copied()
+            .filter(|id| Some(*id) != self.core.current || self.core.status.state == State::Stopped)
+            .collect();
+        for id in &ready {
+            self.deferred_moves.remove(id);
+        }
+        if !ready.is_empty() {
+            self.place_files(&ready);
+        }
         let pending: Vec<(i64, Option<Vec<u8>>)> = self
             .deferred_writes
             .iter()
@@ -1551,14 +1655,14 @@ impl App {
             crate::theme::apply(&self.ctx, &p);
             ui::set_palette(&self.ctx, p);
         }
-        if old.cjk_font != s.cjk_font {
+        if old.cjk_font != s.cjk_font || old.font != s.font {
             let want = match s.cjk_font {
                 CjkFont::Always => true,
                 CjkFont::Never => false,
                 CjkFont::Auto => self.core.lib.has_cjk(),
             };
-            if want != self.cjk_loaded {
-                crate::fonts::install(&self.ctx, want);
+            if want != self.cjk_loaded || old.font != s.font {
+                crate::fonts::install(&self.ctx, want, &s.font);
                 self.cjk_loaded = want;
             }
         }
@@ -1588,12 +1692,76 @@ fn needs_lookup(t: &crate::library::Track) -> bool {
             ))
 }
 
+/// Opens a web page in the default browser.
+fn open_url(url: &str) {
+    let url = url.trim();
+    let url = if url.contains("://") {
+        url.to_string()
+    } else {
+        format!("https://{url}")
+    };
+    // Explorer mishandles some web links (those with `&`, for one), so go
+    // through the URL handler Windows itself uses for links.
+    #[cfg(windows)]
+    let r = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", &url])
+        .spawn();
+    #[cfg(target_os = "linux")]
+    let r = std::process::Command::new("xdg-open").arg(&url).spawn();
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let r = std::process::Command::new("open").arg(&url).spawn();
+    if let Err(e) = r {
+        log::warn!("Could not open {url}: {e}");
+    }
+}
+
+/// True when two paths name the same folder. Windows paths ignore case and
+/// accept either slash.
+fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let norm = |p: &std::path::Path| {
+        let s = p.to_string_lossy().replace('\\', "/");
+        let s = s.trim_end_matches('/').to_string();
+        if cfg!(windows) {
+            s.to_lowercase()
+        } else {
+            s
+        }
+    };
+    norm(a) == norm(b)
+}
+
+/// `path`, or `name (2).ext`, `name (3).ext`... if that is taken.
+fn free_path(path: &std::path::Path) -> std::path::PathBuf {
+    if !path.exists() {
+        return path.to_path_buf();
+    }
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (2..)
+        .map(|n| path.with_file_name(format!("{stem} ({n}){ext}")))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
 fn show_in_folder(path: &std::path::Path) {
+    if !path.exists() {
+        // The file was moved or deleted; open the folder it was in, if any.
+        if let Some(dir) = path.parent().filter(|d| d.is_dir()) {
+            open_external(&dir.to_string_lossy());
+        }
+        return;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        // Explorer's /select needs backslashes; with forward slashes it
+        // silently opens Documents instead.
+        let shown = path.display().to_string().replace('/', "\\");
         let _ = std::process::Command::new("explorer")
-            .raw_arg(format!("/select,\"{}\"", path.display()))
+            .raw_arg(format!("/select,\"{shown}\""))
             .spawn();
     }
     #[cfg(not(windows))]

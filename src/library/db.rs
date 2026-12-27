@@ -242,6 +242,15 @@ impl Db {
         let _ = self.conn.execute_batch("COMMIT");
     }
 
+    /// Records that a track's file was moved.
+    pub fn set_path(&self, id: i64, path: &std::path::Path) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE tracks SET path = ?2 WHERE id = ?1",
+            rusqlite::params![id, path.to_string_lossy()],
+        )?;
+        Ok(())
+    }
+
     pub fn delete_track(&self, id: i64) -> rusqlite::Result<()> {
         self.conn
             .execute("DELETE FROM tracks WHERE id = ?1", [id])?;

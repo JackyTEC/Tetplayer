@@ -29,6 +29,9 @@ pub struct Columns {
     pub scroll: bool,
 }
 
+/// Space between a row's edge and its first item.
+const ROW_INSET: f32 = 10.0;
+
 impl Columns {
     pub fn list() -> Self {
         Self {
@@ -148,20 +151,24 @@ fn table_inner(
     let any_differs = ids.iter().filter_map(|id| core.lib.get(*id)).any(&differs);
     let row_h = if any_differs { 44.0 } else { 36.0 };
 
-    // Column resize lines only show on hover; rows use the quiet selection colour.
+    // Rows use the quiet selection colour.
     ui.visuals_mut().widgets.noninteractive.bg_stroke = egui::Stroke::NONE;
     ui.visuals_mut().selection.bg_fill = pal.selection;
     ui.visuals_mut().widgets.hovered.bg_fill = pal.surface;
     let mut builder = TableBuilder::new(ui)
         .id_salt(id_salt)
         .striped(false)
-        .resizable(cols.sortable)
+        // Columns size themselves to the window; dragged widths would be
+        // remembered and leave the table too wide or too narrow later.
+        .resizable(false)
         .sense(Sense::click())
         .vscroll(cols.scroll)
         .auto_shrink([false, !cols.scroll])
         .cell_layout(Layout::left_to_right(Align::Center));
     let mut headers: Vec<(String, Option<SortBy>)> = Vec::new();
-    builder = builder.column(Column::exact(if cols.number { 40.0 } else { 30.0 }));
+    // The first column holds the cover, number or playing icon, inset from
+    // the row's edge so the selection colour has room around it.
+    builder = builder.column(Column::exact(if cols.number { 50.0 } else { 42.0 }));
     headers.push((
         if cols.number {
             "#".into()
@@ -170,14 +177,16 @@ fn table_inner(
         },
         None,
     ));
-    builder = builder.column(Column::remainder().at_least(140.0).clip(true));
+    // Title, artist and album share whatever width is left, so the table
+    // never runs past the window's edge.
+    builder = builder.column(Column::remainder().at_least(120.0).clip(true));
     headers.push((t("column.title"), Some(SortBy::Title)));
     if cols.artist {
-        builder = builder.column(Column::initial(180.0).at_least(80.0).clip(true));
+        builder = builder.column(Column::remainder().at_least(80.0).clip(true));
         headers.push((t("column.artist"), Some(SortBy::Artist)));
     }
     if cols.album {
-        builder = builder.column(Column::initial(180.0).at_least(80.0).clip(true));
+        builder = builder.column(Column::remainder().at_least(80.0).clip(true));
         headers.push((t("column.album"), Some(SortBy::Album)));
     }
     if cols.format {
@@ -249,8 +258,11 @@ fn table_inner(
             let text_color = if is_current { pal.accent } else { pal.text };
 
             row.col(|ui| {
+                ui.add_space(ROW_INSET);
                 if is_current {
-                    let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                    // Centred in the space a cover takes, so it lines up with them.
+                    let (slot, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+                    let r = egui::Rect::from_center_size(slot.center(), vec2(16.0, 16.0));
                     icons::paint(ui.painter(), r, Icon::Speaker, pal.accent);
                 } else if cols.number {
                     let n = tr.track_no.map(|n| n.to_string()).unwrap_or_default();

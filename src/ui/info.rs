@@ -30,8 +30,10 @@ fn row(ui: &mut Ui, label: &str, value: impl Into<RichText>) {
     ui.end_row();
 }
 
+/// A measured value. Same font as the other values: a code font among
+/// them looked like a mistake.
 fn mono(text: impl Into<String>) -> RichText {
-    RichText::new(text).monospace()
+    RichText::new(text)
 }
 
 fn channels_label(n: Option<u8>) -> String {

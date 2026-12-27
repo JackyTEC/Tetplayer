@@ -16,7 +16,8 @@ const GAP: f32 = 22.0;
 const LABEL_H: f32 = 46.0;
 
 fn album_menu(ui: &mut Ui, core: &Core, st: &mut UiState, album: &Album, out: &mut Vec<Cmd>) {
-    ui.set_min_width(200.0);
+    super::menu_style(ui);
+    ui.set_min_width(220.0);
     if ui.button(t("menu.play")).clicked() {
         out.push(Cmd::PlayIds {
             ids: album.tracks.clone(),
@@ -42,6 +43,8 @@ fn album_menu(ui: &mut Ui, core: &Core, st: &mut UiState, album: &Album, out: &m
     }
     ui.separator();
     ui.menu_button(t("menu.add_to_playlist"), |ui| {
+        super::menu_style(ui);
+        ui.set_min_width(220.0);
         if ui.button(t("menu.new_playlist")).clicked() {
             st.dialog = Some(super::Dialog::Name(
                 super::dialogs::NameDialog::new_playlist(album.tracks.clone()),

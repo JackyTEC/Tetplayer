@@ -142,6 +142,18 @@ impl Library {
         self.revision += 1;
     }
 
+    /// Records that a track's file now lives at `path`.
+    pub fn set_path(&mut self, id: i64, path: std::path::PathBuf) {
+        if let Err(e) = self.db.set_path(id, &path) {
+            log::warn!("Could not save the new location of track {id}: {e}");
+            return;
+        }
+        if let Some(t) = self.get_mut(id) {
+            t.path = path;
+        }
+        self.revision += 1;
+    }
+
     /// Like `save` but for many tracks at once.
     pub fn save_many(&mut self, ids: &[i64]) {
         self.db.begin();

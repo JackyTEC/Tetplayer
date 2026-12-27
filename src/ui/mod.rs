@@ -8,6 +8,7 @@ pub mod download;
 pub mod header;
 pub mod icons;
 pub mod info;
+pub mod pattern;
 pub mod queue_view;
 pub mod settings_view;
 pub mod sidebar;
@@ -140,6 +141,8 @@ pub enum Cmd {
     InstallDeno,
     ClearDownload,
     OpenDataFolder,
+    /// Move songs in the download folder into one folder per album.
+    SortIntoAlbumFolders,
 }
 
 pub type SortedCache = (u64, View, (SortBy, bool), String, Vec<i64>);
@@ -542,6 +545,32 @@ pub fn empty_state(ui: &mut Ui, heading: &str, body: &str, out: &mut Vec<Cmd>, s
 
 // --- context menu for songs -------------------------------------------------
 
+/// egui shrinks button padding to 2 px inside menus, which puts item text
+/// against its hover highlight. Call at the start of every menu and submenu.
+pub fn menu_style(ui: &mut Ui) {
+    // Items show a background only on hover, also in popups that are not
+    // egui menus (like the album page's ⋯). A frameless button would also
+    // lose its padding, so hide the frame's colour instead.
+    let w = &mut ui.visuals_mut().widgets.inactive;
+    w.weak_bg_fill = egui::Color32::TRANSPARENT;
+    w.bg_fill = egui::Color32::TRANSPARENT;
+    w.bg_stroke = egui::Stroke::NONE;
+    ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
+    ui.spacing_mut().item_spacing.y = 2.0;
+}
+
+/// A menu item with a muted second part, such as an album and its artist.
+fn two_part_item(ui: &mut Ui, main: &str, extra: &str) -> egui::Response {
+    let mut job = egui::text::LayoutJob::default();
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let pal = palette(ui);
+    job.append(main, 0.0, egui::TextFormat::simple(font.clone(), pal.text));
+    if !extra.is_empty() {
+        job.append(extra, 10.0, egui::TextFormat::simple(font, pal.text_muted));
+    }
+    ui.button(job)
+}
+
 pub struct MenuCtx<'a> {
     pub playlist: Option<(i64, &'a [usize])>,
 }
@@ -556,7 +585,8 @@ pub fn track_menu(
 ) {
     let ids = ids.to_vec();
     let n = ids.len() as u64;
-    ui.set_min_width(200.0);
+    menu_style(ui);
+    ui.set_min_width(220.0);
     if ui.button(t("menu.play")).clicked() {
         out.push(Cmd::PlayIds {
             ids: ids.clone(),
@@ -575,6 +605,8 @@ pub fn track_menu(
     }
     ui.separator();
     ui.menu_button(t("menu.add_to_playlist"), |ui| {
+        menu_style(ui);
+        ui.set_min_width(220.0);
         if ui.button(t("menu.new_playlist")).clicked() {
             st.dialog = Some(Dialog::Name(dialogs::NameDialog::new_playlist(ids.clone())));
             ui.close_menu();
@@ -597,6 +629,8 @@ pub fn track_menu(
             });
     });
     ui.menu_button(t("menu.add_to_album"), |ui| {
+        menu_style(ui);
+        ui.set_min_width(240.0);
         if ui.button(t("menu.new_album")).clicked() {
             st.dialog = Some(Dialog::Name(dialogs::NameDialog::new_album(ids.clone())));
             ui.close_menu();
@@ -608,8 +642,7 @@ pub fn track_menu(
             .max_height(320.0)
             .show(ui, |ui| {
                 for a in recent.into_iter().take(60) {
-                    let label = format!("{}  ·  {}", a.title, a.artist);
-                    if ui.button(label).clicked() {
+                    if two_part_item(ui, &a.title, &a.artist).clicked() {
                         out.push(Cmd::SetAlbum {
                             ids: ids.clone(),
                             album: a.title.clone(),
@@ -724,7 +757,14 @@ pub fn draw(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                 .inner_margin(egui::Margin::symmetric(16, 10))
                 .stroke(egui::Stroke::NONE),
         )
-        .show(ctx, |ui| header::show(ui, core, st, out));
+        .show(ctx, |ui| {
+            if !core.settings.pattern.is_empty() {
+                // Behind everything in the bar, edge to edge.
+                let rect = ui.max_rect().expand2(egui::vec2(16.0, 10.0));
+                pattern::paint(ui.painter(), rect, &core.settings.pattern, pal.accent, 0.22);
+            }
+            header::show(ui, core, st, out)
+        });
 
     // Drag the sidebar's right edge to resize it; the width is remembered.
     let side = egui::SidePanel::left("sidebar")

@@ -278,7 +278,7 @@ impl DownloadForm {
         Request {
             url: info.url.clone(),
             lookup_after: self.lookup_after && core.settings.online_lookup,
-            folder: core.settings.download_folder(),
+            folder: core.settings.album_folder(&track.album),
             file_stem: stem,
             format,
             track,

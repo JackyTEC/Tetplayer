@@ -111,6 +111,47 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                         }
                     });
                     ui.end_row();
+                    ui.label(t("settings.pattern"));
+                    ui.horizontal(|ui| {
+                        let accent = palette(ui).accent;
+                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                        for name in std::iter::once("").chain(super::pattern::PATTERNS) {
+                            let label = if name.is_empty() {
+                                t("settings.pattern_none")
+                            } else {
+                                t(&format!("settings.pattern_{name}"))
+                            };
+                            if super::pattern::preview(ui, name, accent, draft.pattern == name)
+                                .on_hover_text(label)
+                                .clicked()
+                            {
+                                draft.pattern = name.to_string();
+                            }
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(t("settings.font"));
+                    let fonts = crate::fonts::available();
+                    egui::ComboBox::from_id_salt("font")
+                        .selected_text(if draft.font.is_empty() {
+                            t("settings.font_default")
+                        } else {
+                            draft.font.clone()
+                        })
+                        .width(220.0)
+                        .height(360.0)
+                        .show_ui(ui, |ui| {
+                            super::menu_style(ui);
+                            ui.selectable_value(
+                                &mut draft.font,
+                                String::new(),
+                                t("settings.font_default"),
+                            );
+                            for f in fonts {
+                                ui.selectable_value(&mut draft.font, f.clone(), f);
+                            }
+                        });
+                    ui.end_row();
                     ui.label(t("settings.album_size"));
                     ui.add(
                         egui::Slider::new(&mut draft.album_tile, 120.0..=240.0).show_value(false),
@@ -286,6 +327,14 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                         ui.label(muted(ui, draft.download_folder().display().to_string()));
                         if ui.small_button(t("download.change")).clicked() {
                             out.push(Cmd::PickDownloadFolder);
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(t("settings.album_folders"));
+                    ui.vertical(|ui| {
+                        ui.checkbox(&mut draft.album_folders, t("settings.album_folders_on"));
+                        if draft.album_folders && ui.button(t("settings.sort_folders")).clicked() {
+                            out.push(Cmd::SortIntoAlbumFolders);
                         }
                     });
                     ui.end_row();

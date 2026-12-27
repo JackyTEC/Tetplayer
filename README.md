@@ -27,7 +27,9 @@ fonts are memory-mapped instead of loaded.
   them (this can be turned off in Settings). Play counts, likes and
   playlists are personal and stay in Tetplayer.
 - Resizable sidebar; drag its right edge.
-- Light and dark themes, and any highlight colour (Settings → Appearance).
+- Light and dark themes, any highlight colour, an optional pattern across the
+  top bar (like Word and Outlook have), and a choice of the common fonts
+  installed on your computer (Settings → Appearance).
 
 **Playback**
 - MP3, FLAC, AAC/M4A, ALAC, Ogg Vorbis, Opus (including YouTube `.webm`
@@ -116,6 +118,17 @@ Everything you chose is written into the file itself: standard tags, the
 front cover, and the video link and channel (as `PURL` and `UPLOADER`, the
 names yt-dlp uses). Copy the file to another computer or player and the
 details go with it.
+
+### Album folders
+
+Downloads are saved in your download folder (Music/Tetplayer unless you
+change it), in a folder per album: `Music/Tetplayer/Northern Lines/...`.
+When you change a song's album, by editing it, *Put in album* or an online
+lookup, Tetplayer moves the file to the matching folder and removes the old
+folder if it is now empty. Only songs inside the download folder are ever
+moved; files anywhere else stay where they are. *Settings → Downloads → Sort
+existing songs now* sorts songs that were downloaded before, and you can turn
+album folders off there.
 
 ### Date added
 

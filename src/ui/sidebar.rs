@@ -147,6 +147,8 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                     out.push(Cmd::Navigate(View::Playlist(p.id)));
                 }
                 resp.context_menu(|ui| {
+                    super::menu_style(ui);
+                    ui.set_min_width(180.0);
                     if ui.button(t("playlist.rename")).clicked() {
                         st.dialog = Some(Dialog::Name(dialogs::NameDialog::rename_playlist(
                             p.id, &p.name,

@@ -34,6 +34,144 @@ fn fc_match(pattern: &str) -> Option<Found> {
     path.is_file().then_some(Found { path, index })
 }
 
+/// Common fonts offered in Settings: (family, regular file, bold file).
+/// Only the ones installed on this computer are listed.
+#[cfg(windows)]
+const CHOICES: &[(&str, &str, &str)] = &[
+    ("Segoe UI", "segoeui.ttf", "seguisb.ttf"),
+    ("Arial", "arial.ttf", "arialbd.ttf"),
+    ("Bahnschrift", "bahnschrift.ttf", "bahnschrift.ttf"),
+    ("Calibri", "calibri.ttf", "calibrib.ttf"),
+    ("Cambria", "cambria.ttc", "cambriab.ttf"),
+    ("Candara", "candara.ttf", "candarab.ttf"),
+    ("Consolas", "consola.ttf", "consolab.ttf"),
+    ("Corbel", "corbel.ttf", "corbelb.ttf"),
+    ("Georgia", "georgia.ttf", "georgiab.ttf"),
+    ("Tahoma", "tahoma.ttf", "tahomabd.ttf"),
+    ("Times New Roman", "times.ttf", "timesbd.ttf"),
+    ("Trebuchet MS", "trebuc.ttf", "trebucbd.ttf"),
+    ("Verdana", "verdana.ttf", "verdanab.ttf"),
+];
+
+#[cfg(target_os = "linux")]
+const CHOICES: &[&str] = &[
+    "Cantarell",
+    "DejaVu Sans",
+    "DejaVu Serif",
+    "Fira Sans",
+    "IBM Plex Sans",
+    "Liberation Sans",
+    "Liberation Serif",
+    "Noto Sans",
+    "Noto Serif",
+    "Open Sans",
+    "Roboto",
+    "Source Sans 3",
+    "Ubuntu",
+];
+
+/// Windows keeps fonts in the system folder, and fonts installed for one
+/// user in their own folder.
+#[cfg(windows)]
+fn windows_font(file: &str) -> Option<Found> {
+    let mut dirs = vec![PathBuf::from(r"C:\Windows\Fonts")];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        dirs.push(PathBuf::from(local).join(r"Microsoft\Windows\Fonts"));
+    }
+    dirs.into_iter()
+        .map(|d| d.join(file))
+        .find(|p| p.is_file())
+        .map(|path| Found { path, index: 0 })
+}
+
+/// `fc-match` always answers, falling back to another font, so check that
+/// what it found is the family asked for.
+#[cfg(target_os = "linux")]
+fn fc_family(family: &str, style: &str) -> Option<Found> {
+    let out = std::process::Command::new("fc-match")
+        .args([
+            "-f",
+            "%{family}\n%{style}\n%{file}\n%{index}",
+            &format!("{family}:style={style}"),
+        ])
+        .output()
+        .ok()?;
+    let s = String::from_utf8_lossy(&out.stdout);
+    let mut lines = s.lines();
+    let found_family = lines.next()?;
+    if !found_family
+        .split(',')
+        .any(|f| f.trim().eq_ignore_ascii_case(family))
+    {
+        return None;
+    }
+    // Likewise for the style: asking for SemiBold can return Regular.
+    let found_style = lines.next()?.to_lowercase();
+    let weight_ok = match style {
+        "Regular" => true,
+        "SemiBold" => ["semibold", "semi bold", "demibold", "medium"]
+            .iter()
+            .any(|w| found_style.contains(w)),
+        _ => found_style.contains(&style.to_lowercase()),
+    };
+    if !weight_ok {
+        return None;
+    }
+    let path = PathBuf::from(lines.next()?.trim());
+    let index = lines
+        .next()
+        .and_then(|l| l.trim().parse().ok())
+        .unwrap_or(0);
+    path.is_file().then_some(Found { path, index })
+}
+
+/// The fonts from the list above that are installed, worked out once.
+pub fn available() -> &'static [String] {
+    static LIST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            CHOICES
+                .iter()
+                .filter(|(_, regular, _)| windows_font(regular).is_some())
+                .map(|(name, _, _)| name.to_string())
+                .collect()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            CHOICES
+                .iter()
+                .filter(|name| fc_family(name, "Regular").is_some())
+                .map(|name| name.to_string())
+                .collect()
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            Vec::new()
+        }
+    })
+}
+
+/// The regular and bold files of a chosen family.
+fn chosen(family: &str) -> Option<(Found, Option<Found>)> {
+    #[cfg(windows)]
+    {
+        let (_, regular, bold) = CHOICES.iter().find(|(n, _, _)| *n == family)?;
+        Some((windows_font(regular)?, windows_font(bold)))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let regular = fc_family(family, "Regular")?;
+        let bold = fc_family(family, "SemiBold").or_else(|| fc_family(family, "Bold"));
+        Some((regular, bold))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = family;
+        None
+    }
+}
+
 fn regular() -> Option<Found> {
     #[cfg(windows)]
     {
@@ -121,7 +259,7 @@ fn load(found: &Found) -> Option<FontData> {
     let file = std::fs::File::open(&found.path).ok()?;
     // SAFETY: system font files are not modified while the app runs. The map
     // is leaked on purpose so egui can hold a 'static slice; fonts are only
-    // reloaded when the user changes the CJK setting.
+    // reloaded when the user changes the font or the CJK setting.
     let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
     let bytes: &'static [u8] = &Box::leak(Box::new(map))[..];
     let mut fd = FontData::from_static(bytes);
@@ -142,10 +280,16 @@ pub fn has_cjk(s: &str) -> bool {
     })
 }
 
-pub fn install(ctx: &egui::Context, with_cjk: bool) {
+/// Loads the interface font: `family` from Settings, or the system's own
+/// when it is empty or not installed.
+pub fn install(ctx: &egui::Context, with_cjk: bool, family: &str) {
     let mut fonts = FontDefinitions::default();
+    let (regular, strong) = match (!family.is_empty()).then(|| chosen(family)).flatten() {
+        Some((r, b)) => (Some(r), b),
+        None => (regular(), strong()),
+    };
 
-    if let Some(fd) = regular().as_ref().and_then(load) {
+    if let Some(fd) = regular.as_ref().and_then(load) {
         fonts.font_data.insert("system".into(), Arc::new(fd));
         fonts
             .families
@@ -155,7 +299,7 @@ pub fn install(ctx: &egui::Context, with_cjk: bool) {
     }
 
     let mut strong_stack: Vec<String> = Vec::new();
-    if let Some(fd) = strong().as_ref().and_then(load) {
+    if let Some(fd) = strong.as_ref().and_then(load) {
         fonts.font_data.insert("system-strong".into(), Arc::new(fd));
         strong_stack.push("system-strong".into());
     }
