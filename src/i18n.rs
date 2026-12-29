@@ -84,8 +84,13 @@ fn load_from_disk(code: &str) -> Option<Locale> {
 
 /// Load a language by code (file name without `.toml`). Falls back to English.
 pub fn init(code: &str) {
-    let fallback = load_from_disk("en")
-        .unwrap_or_else(|| parse("en", EMBEDDED_EN).expect("embedded en.toml is valid"));
+    // An edited en.toml may be older than the app and lack new keys, so the
+    // built-in text fills its gaps.
+    let mut fallback = parse("en", EMBEDDED_EN).expect("embedded en.toml is valid");
+    if let Some(l) = load_from_disk("en") {
+        fallback.name = l.name;
+        fallback.strings.extend(l.strings);
+    }
     let active = if code == "en" {
         load_from_disk("en").unwrap_or_else(|| parse("en", EMBEDDED_EN).unwrap())
     } else {
@@ -146,6 +151,15 @@ fn lookup(key: &str) -> Option<String> {
 /// are easy to spot.
 pub fn t(key: &str) -> String {
     lookup(key).unwrap_or_else(|| key.to_string())
+}
+
+/// Like [`t`], for text that reads differently on macOS: uses `<key>_mac` there.
+pub fn t_os(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        t(&format!("{key}_mac"))
+    } else {
+        t(key)
+    }
 }
 
 /// Text for `key` with `{name}` placeholders filled in.

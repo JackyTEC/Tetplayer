@@ -2,7 +2,7 @@ use eframe::egui::{self, RichText, Ui};
 
 use super::{muted, palette, secondary_button, strong, title, Cmd, Dialog, UiState};
 use crate::app::Core;
-use crate::i18n::{t, tf, tn};
+use crate::i18n::{t, t_os, tf, tn};
 use crate::settings::CjkFont;
 
 fn heading(ui: &mut Ui, text: &str) {
@@ -184,7 +184,7 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                         });
                     ui.end_row();
                 });
-            hint(ui, &t("settings.locale_hint"));
+            hint(ui, &t_os("settings.locale_hint"));
 
             heading(ui, &t("settings.playback"));
             ui.checkbox(&mut draft.normalize, t("settings.normalize"));
@@ -324,7 +324,7 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
                         Some(p) => {
                             ui.label(muted(ui, p.display().to_string()));
                         }
-                        None if cfg!(windows) => {
+                        None if crate::ytdlp::CAN_INSTALL_FFMPEG => {
                             ui.label(muted(ui, t("settings.ytdlp_missing")));
                             let busy = core.tool_busy.is_some();
                             if ui
@@ -400,7 +400,7 @@ pub fn show(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
 
             heading(ui, &t("settings.plugins"));
             if core.plugins.is_empty() {
-                hint(ui, &t("settings.no_plugins"));
+                hint(ui, &t_os("settings.no_plugins"));
             }
             for p in &core.plugins {
                 ui.horizontal(|ui| {

@@ -51,18 +51,30 @@ fn exe(name: &str) -> String {
     }
 }
 
+/// Where Homebrew and MacPorts put programs. Apps opened from Finder get a
+/// short PATH without these.
+#[cfg(target_os = "macos")]
+const EXTRA_PATHS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"];
+#[cfg(not(target_os = "macos"))]
+const EXTRA_PATHS: &[&str] = &[];
+
 fn on_path(name: &str) -> Option<PathBuf> {
     let file = exe(name);
-    std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .map(|p| p.join(&file))
-            .find(|p| p.is_file())
-    })
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&paths)
+        .chain(EXTRA_PATHS.iter().map(PathBuf::from))
+        .map(|p| p.join(&file))
+        .find(|p| p.is_file())
 }
 
-/// The `tools` folder that ships next to the program in release builds.
+/// The `tools` folder that ships next to the program in release builds. In a
+/// macOS app, programs belong in `Contents/Helpers`.
 fn bundled_dir() -> Option<PathBuf> {
-    let dir = std::env::current_exe().ok()?.parent()?.join("tools");
+    let exe = std::env::current_exe().ok()?;
+    let dir = match crate::paths::bundle_contents(&exe) {
+        Some(contents) => contents.join("Helpers"),
+        None => exe.parent()?.join("tools"),
+    };
     dir.is_dir().then_some(dir)
 }
 
@@ -744,8 +756,47 @@ pub fn cancel(slot: &ChildSlot) {
     }
 }
 
+/// Whether [`install_ffmpeg`] works here. On Linux ffmpeg comes from the
+/// package manager.
+pub const CAN_INSTALL_FFMPEG: bool = cfg!(any(windows, target_os = "macos"));
+
+/// Downloads ffmpeg into the tools folder. yt-dlp's authors publish no macOS
+/// build, so this takes the standalone programs from the ffmpeg-static project.
+#[cfg(target_os = "macos")]
+pub fn install_ffmpeg() -> Result<String, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    // ffmpeg last: Tetplayer looks for that one, so it only counts as
+    // installed once both are there.
+    for name in ["ffprobe", "ffmpeg"] {
+        let url = format!(
+            "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/{name}-darwin-{arch}"
+        );
+        let dest = tools_dir().join(name);
+        crate::metadata::online::Http::new().download_to(&url, &dest)?;
+        let checked = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))
+            .and_then(|_| command(&dest).arg("-version").output());
+        match checked {
+            Ok(o) if o.status.success() => {}
+            other => {
+                let _ = std::fs::remove_file(&dest);
+                return Err(match other {
+                    Ok(o) => format!("{name} does not run on this Mac ({})", o.status),
+                    Err(e) => format!("{name}: {e}"),
+                });
+            }
+        }
+    }
+    Ok("ffmpeg".into())
+}
+
 /// Downloads ffmpeg (the build yt-dlp's authors publish for it) into the tools
 /// folder. Windows only; on Linux ffmpeg comes from the package manager.
+#[cfg(not(target_os = "macos"))]
 pub fn install_ffmpeg() -> Result<String, String> {
     if !cfg!(windows) {
         return Err("install ffmpeg with your package manager".into());
@@ -786,6 +837,10 @@ pub fn install_deno() -> Result<String, String> {
         "x86_64-unknown-linux-gnu"
     } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
         "aarch64-unknown-linux-gnu"
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        "x86_64-apple-darwin"
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "aarch64-apple-darwin"
     } else {
         return Err("no Deno build for this system".into());
     };
@@ -798,6 +853,9 @@ pub fn install_deno() -> Result<String, String> {
         let file = std::fs::File::open(&zip_path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
         let mut entry = archive.by_name(&exe("deno")).map_err(|e| e.to_string())?;
+        // macOS remembers a program's signature by file, and stops one that was
+        // overwritten in place. Start with a new file.
+        let _ = std::fs::remove_file(&dest);
         let mut out = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
         std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
         Ok::<(), String>(())
@@ -830,6 +888,9 @@ fn release_asset() -> Option<&'static str> {
         Some("yt-dlp_linux")
     } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
         Some("yt-dlp_linux_aarch64")
+    } else if cfg!(target_os = "macos") {
+        // One file for Apple silicon and Intel.
+        Some("yt-dlp_macos")
     } else {
         None
     }

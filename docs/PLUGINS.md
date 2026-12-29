@@ -12,7 +12,9 @@ plugins/
 
 Tetplayer looks for the `plugins` folder next to the program, then in the
 current directory, then in the data folder (`%APPDATA%\Tetplayer` or
-`~/.local/share/tetplayer`). Plugins can be switched off in Settings; that
+`~/.local/share/tetplayer`). On macOS it looks in the data folder first
+(`~/Library/Application Support/Tetplayer`), then inside the app; put your own
+plugins in the data folder there. Plugins can be switched off in Settings; that
 takes effect after a restart.
 
 ## plugin.toml

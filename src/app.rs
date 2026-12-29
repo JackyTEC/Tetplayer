@@ -96,6 +96,9 @@ pub struct App {
     deferred_writes: std::collections::HashMap<i64, Option<Vec<u8>>>,
     /// Songs to move into their album folder once they stop playing.
     deferred_moves: std::collections::HashSet<i64>,
+    /// A Control-click is in progress; see `control_click`.
+    #[cfg(target_os = "macos")]
+    control_held: bool,
 }
 
 fn repainter(ctx: &egui::Context) -> impl Fn() + Send + Sync + Clone + 'static {
@@ -272,9 +275,13 @@ impl App {
             ytdlp_tried: false,
             deferred_writes: Default::default(),
             deferred_moves: Default::default(),
+            #[cfg(target_os = "macos")]
+            control_held: false,
         };
         app.refresh_tools();
         app.start_import(from_args, false, true);
+        #[cfg(target_os = "macos")]
+        crate::macos::on_files(repainter(&app.ctx));
         app
     }
 
@@ -1021,27 +1028,64 @@ impl App {
         if !dropped.is_empty() {
             self.start_import(dropped, false, true);
         }
+        #[cfg(target_os = "macos")]
+        {
+            let opened = crate::macos::take_files();
+            if !opened.is_empty() {
+                self.start_import(opened, false, true);
+            }
+        }
+        // Command and Option with the arrow keys move the cursor in text on
+        // macOS, so they are only shortcuts outside text boxes there.
+        let arrows = !(cfg!(target_os = "macos") && typing);
+        let mut window = None;
         self.ctx.input_mut(|i| {
             use egui::{Key, KeyboardShortcut, Modifiers};
             if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::F)) {
                 self.ui.focus_search = true;
             }
-            if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::ArrowRight)) {
+            if arrows
+                && i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::ArrowRight))
+            {
                 cmds.push(Cmd::Next);
             }
-            if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::ArrowLeft)) {
+            if arrows
+                && i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::ArrowLeft))
+            {
                 cmds.push(Cmd::Previous);
             }
-            if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::ArrowUp)) {
+            if arrows
+                && i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::ArrowUp))
+            {
                 cmds.push(Cmd::SetVolume((self.core.settings.volume + 0.05).min(1.0)));
             }
-            if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::ArrowDown)) {
+            if arrows
+                && i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::ArrowDown))
+            {
                 cmds.push(Cmd::SetVolume((self.core.settings.volume - 0.05).max(0.0)));
             }
-            if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::ALT, Key::ArrowLeft))
+            if (arrows
+                && i.consume_shortcut(&KeyboardShortcut::new(Modifiers::ALT, Key::ArrowLeft)))
                 || i.pointer.button_pressed(egui::PointerButton::Extra1)
             {
                 cmds.push(Cmd::Back);
+            }
+            // What Mac apps are expected to have.
+            if cfg!(target_os = "macos") {
+                let mut pressed =
+                    |key| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, key));
+                if pressed(Key::OpenBracket) {
+                    cmds.push(Cmd::Back);
+                }
+                if pressed(Key::Comma) {
+                    cmds.push(Cmd::Navigate(View::Settings));
+                }
+                if pressed(Key::W) {
+                    window = Some(egui::ViewportCommand::Close);
+                }
+                if pressed(Key::M) {
+                    window = Some(egui::ViewportCommand::Minimized(true));
+                }
             }
             // Pasting a link anywhere outside a text box opens the download dialog.
             if !typing && self.ui.dialog.is_none() {
@@ -1058,6 +1102,9 @@ impl App {
                 cmds.push(Cmd::Toggle);
             }
         });
+        if let Some(cmd) = window {
+            self.ctx.send_viewport_cmd(cmd);
+        }
     }
 
     fn apply(&mut self, cmd: Cmd) {
@@ -1840,7 +1887,15 @@ fn show_in_folder(path: &std::path::Path) {
             .raw_arg(format!("/select,\"{shown}\""))
             .spawn();
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    if let Err(e) = std::process::Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .spawn()
+    {
+        log::warn!("Could not show {}: {e}", path.display());
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         // Ask the file manager to highlight the file; fall back to opening the folder.
         let uri = format!("file://{}", path.display());
@@ -1865,7 +1920,41 @@ fn show_in_folder(path: &std::path::Path) {
     }
 }
 
+/// Control-click is a right click on a Mac, but winit reports it as a plain
+/// click. Turns those into right clicks. `held` remembers one between the press
+/// and the release, since Control can be let go first.
+#[cfg(any(target_os = "macos", test))]
+fn control_click(events: &mut [egui::Event], held: &mut bool) {
+    for e in events {
+        if let egui::Event::PointerButton {
+            button,
+            pressed,
+            modifiers,
+            ..
+        } = e
+        {
+            if *button != egui::PointerButton::Primary {
+                continue;
+            }
+            if *pressed {
+                *held = modifiers.ctrl;
+            }
+            if *held {
+                *button = egui::PointerButton::Secondary;
+            }
+            if !*pressed {
+                *held = false;
+            }
+        }
+    }
+}
+
 impl eframe::App for App {
+    #[cfg(target_os = "macos")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        control_click(&mut raw.events, &mut self.control_held);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.core.status = self.engine.status();
         if self.core.status.error != self.last_error {
@@ -1932,5 +2021,41 @@ impl eframe::App for App {
         self.core.status.state = State::Stopped;
         self.flush_deferred_writes();
         self.core.settings.save();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_click_is_a_right_click() {
+        let click = |pressed, ctrl| egui::Event::PointerButton {
+            pos: egui::Pos2::ZERO,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers {
+                ctrl,
+                ..Default::default()
+            },
+        };
+        let secondary = |e: &egui::Event| {
+            matches!(
+                e,
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Secondary,
+                    ..
+                }
+            )
+        };
+        let mut held = false;
+        // Control let go before the button still releases the right button.
+        let mut events = [click(true, true)];
+        control_click(&mut events, &mut held);
+        assert!(secondary(&events[0]));
+        let mut events = [click(false, false), click(true, false), click(false, true)];
+        control_click(&mut events, &mut held);
+        assert!(secondary(&events[0]));
+        assert!(!secondary(&events[1]) && !secondary(&events[2]));
     }
 }

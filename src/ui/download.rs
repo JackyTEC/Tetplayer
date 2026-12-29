@@ -6,7 +6,7 @@ use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, Rect, RichText, Sens
 
 use super::{muted, palette, primary_button, secondary_button, strong, Cmd};
 use crate::app::Core;
-use crate::i18n::{t, tf};
+use crate::i18n::{t, t_os, tf};
 use crate::library::Track;
 use crate::metadata::source;
 use crate::ytdlp::{Format, Request, State, VideoInfo};
@@ -748,7 +748,7 @@ pub fn show(ui: &mut egui::Ui, core: &Core, f: &mut DownloadForm, out: &mut Vec<
 
     match state {
         State::Idle => {
-            ui.add(egui::Label::new(muted(ui, t("download.intro"))).wrap());
+            ui.add(egui::Label::new(muted(ui, t_os("download.intro"))).wrap());
             footer(ui, |_| {}, &mut keep);
         }
         State::SettingUp => {
@@ -1103,7 +1103,7 @@ fn review(
                         ui.label(
                             muted(ui, t("download.no_ffmpeg")).text_style(egui::TextStyle::Small),
                         );
-                        if cfg!(windows) {
+                        if crate::ytdlp::CAN_INSTALL_FFMPEG {
                             let busy = core.tool_busy.is_some();
                             if ui
                                 .add_enabled(

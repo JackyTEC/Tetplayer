@@ -14,6 +14,8 @@ egui_extras = { version = "0.31", default-features = false }
 # Font measurements, to make chosen fonts sit like the default one. The same
 # version egui uses, so it adds nothing to the build.
 ab_glyph = "0.2.33"
+# Finds a face by name inside font collections. The version ab_glyph uses.
+ttf-parser = "0.25"
 
 # Audio playback (cpal + symphonia decoders).
 rodio = { version = "0.20", default-features = false }
@@ -25,7 +27,8 @@ rustfft = "6"
 # Tags and audio properties.
 lofty = "0.22"
 
-# OS media controls: SMTC on Windows, MPRIS on Linux (pure-Rust D-Bus).
+# OS media controls: SMTC on Windows, Now Playing on macOS, MPRIS on Linux
+# (pure-Rust D-Bus).
 souvlaki = { version = "0.8", default-features = false, features = ["use_zbus"] }
 
 # Library storage.
@@ -52,6 +55,17 @@ memmap2 = "0.9"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 log = "0.4"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+
+# macOS only: files opened from Finder and the Dock. The same versions rfd uses,
+# so they add nothing to the build.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std", "block2", "NSArray", "NSDictionary", "NSNotification", "NSObject",
+    "NSOperation", "NSString", "NSURL", "NSUserDefaults", "NSValue",
+] }
 
 [profile.release]
 opt-level = 3
