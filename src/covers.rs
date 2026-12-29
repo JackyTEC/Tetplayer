@@ -27,28 +27,9 @@ pub fn cover_path(key: &str) -> PathBuf {
 }
 
 /// `file://` URL for the OS media overlay. On Windows souvlaki strips the
-/// scheme and opens the path, so `file://C:\...` is what it expects. macOS
-/// needs a proper URL, and its data folder ("Application Support") has a space.
+/// scheme and opens the path, so `file://C:\...` is what it expects.
 pub fn cover_url(key: &str) -> String {
-    let path = cover_path(key);
-    if cfg!(target_os = "macos") {
-        format!("file://{}", percent_encode_path(&path.to_string_lossy()))
-    } else {
-        format!("file://{}", path.display())
-    }
-}
-
-/// Escapes everything but slashes and the characters URLs allow as they are.
-fn percent_encode_path(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    for b in path.bytes() {
-        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
+    format!("file://{}", cover_path(key).display())
 }
 
 /// The square part of a video thumbnail. Thumbnails are 16:9, sometimes
@@ -243,16 +224,5 @@ impl CoverCache {
             let _ = self.tx.send((id, key.to_string(), bucket));
         }
         None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn cover_paths_become_urls() {
-        assert_eq!(
-            super::percent_encode_path("/Users/Zoé/Application Support/a-1.jpg"),
-            "/Users/Zo%C3%A9/Application%20Support/a-1.jpg"
-        );
     }
 }

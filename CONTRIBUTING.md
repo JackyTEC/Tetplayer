@@ -31,7 +31,7 @@ cargo clippy --release
 cargo test
 ```
 
-and try the change in the app on at least one of Windows, macOS or Linux.
+and try the change in the app on at least one of Windows or Linux.
 
 ## Design notes
 

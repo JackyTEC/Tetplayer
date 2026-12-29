@@ -11,8 +11,7 @@ use std::sync::OnceLock;
 
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// `%APPDATA%\Tetplayer` on Windows, `~/.local/share/tetplayer` on Linux,
-/// `~/Library/Application Support/Tetplayer` on macOS.
+/// `%APPDATA%\Tetplayer` on Windows, `~/.local/share/tetplayer` on Linux.
 /// Set `TETPLAYER_DATA` to override (handy for testing or portable installs).
 pub fn data_dir() -> &'static Path {
     DATA_DIR.get_or_init(|| {
@@ -68,32 +67,12 @@ pub fn settings_path() -> PathBuf {
     data_dir().join("settings.toml")
 }
 
-/// The `Contents` folder of the .app bundle that `exe` runs from, if any.
-pub fn bundle_contents(exe: &Path) -> Option<PathBuf> {
-    let macos = exe.parent()?;
-    let contents = macos.parent()?;
-    let app = contents.parent()?;
-    (macos.file_name()? == "MacOS"
-        && contents.file_name()? == "Contents"
-        && app.extension().is_some_and(|e| e == "app"))
-    .then(|| contents.to_path_buf())
-}
-
 /// Every directory that may contain a resource folder such as `locales`,
 /// in priority order. Later entries are only used if earlier ones lack the
 /// requested file.
 pub fn resource_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    // Changing files inside a signed .app breaks its signature, and an update
-    // replaces them. So on macOS your own copies live in the data folder and
-    // win over the ones in the app.
-    if cfg!(target_os = "macos") {
-        roots.push(data_dir().to_path_buf());
-    }
     if let Ok(exe) = std::env::current_exe() {
-        if let Some(contents) = bundle_contents(&exe) {
-            roots.push(contents.join("Resources"));
-        }
         if let Some(dir) = exe.parent() {
             roots.push(dir.to_path_buf());
             // target/debug/tetplayer -> repo root during development.
@@ -107,9 +86,7 @@ pub fn resource_roots() -> Vec<PathBuf> {
     if let Ok(cwd) = std::env::current_dir() {
         roots.push(cwd);
     }
-    if !cfg!(target_os = "macos") {
-        roots.push(data_dir().to_path_buf());
-    }
+    roots.push(data_dir().to_path_buf());
     #[cfg(target_os = "linux")]
     {
         roots.push(PathBuf::from("/usr/share/tetplayer"));
@@ -135,16 +112,13 @@ pub fn plugin_data_dir(plugin_id: &str) -> PathBuf {
     d
 }
 
-/// True when two paths name the same folder. Windows and macOS paths ignore
-/// case, and Windows accepts either slash.
+/// True when two paths name the same folder. Windows paths ignore case and
+/// accept either slash.
 pub fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
     let norm = |p: &std::path::Path| {
-        let mut s = p.to_string_lossy().to_string();
-        if !cfg!(target_os = "macos") {
-            s = s.replace('\\', "/");
-        }
+        let s = p.to_string_lossy().replace('\\', "/");
         let s = s.trim_end_matches('/').to_string();
-        if cfg!(any(windows, target_os = "macos")) {
+        if cfg!(windows) {
             s.to_lowercase()
         } else {
             s
@@ -172,24 +146,4 @@ pub fn free_path(path: &std::path::Path) -> std::path::PathBuf {
 /// True when `path` is inside the folder `dir`, at any depth.
 pub fn is_inside(path: &std::path::Path, dir: &std::path::Path) -> bool {
     path.ancestors().skip(1).any(|a| same_dir(a, dir))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn finds_the_app_bundle() {
-        assert_eq!(
-            bundle_contents(Path::new(
-                "/Applications/Tetplayer.app/Contents/MacOS/tetplayer"
-            )),
-            Some(PathBuf::from("/Applications/Tetplayer.app/Contents"))
-        );
-        assert_eq!(
-            bundle_contents(Path::new("/src/target/release/tetplayer")),
-            None
-        );
-        assert_eq!(bundle_contents(Path::new("tetplayer")), None);
-    }
 }

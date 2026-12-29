@@ -24,14 +24,6 @@ pub const AUDIO_EXTENSIONS: &[&str] = &[
 ];
 
 pub fn is_audio(path: &Path) -> bool {
-    // macOS leaves `._Song.mp3` files next to songs on USB sticks and network
-    // drives. They hold Finder details, not sound.
-    if path
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().starts_with("._"))
-    {
-        return false;
-    }
     path.extension()
         .and_then(|e| e.to_str())
         .map(|e| AUDIO_EXTENSIONS.contains(&e.to_lowercase().as_str()))

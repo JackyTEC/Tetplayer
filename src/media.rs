@@ -2,8 +2,6 @@
 //!
 //! - Windows: System Media Transport Controls, so the volume flyout, lock
 //!   screen, keyboard media keys and Bluetooth headsets work.
-//! - macOS: Now Playing, so the menu bar's Now Playing item, Control Centre, the
-//!   lock screen, media keys and headset buttons work.
 //! - Linux: MPRIS over D-Bus, used by GNOME, KDE, waybar, playerctl, etc.
 
 use souvlaki::{
@@ -157,13 +155,6 @@ impl Media {
         if let Some(c) = &mut self.controls {
             if let Err(e) = c.detach() {
                 log::warn!("Could not detach media controls: {e:?}");
-            }
-            // On macOS detaching only drops the buttons; the song would stay in
-            // Now Playing until Tetplayer quits.
-            #[cfg(target_os = "macos")]
-            {
-                let _ = c.set_metadata(MediaMetadata::default());
-                let _ = c.set_playback(MediaPlayback::Stopped);
             }
         }
         self.attached = false;

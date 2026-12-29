@@ -75,99 +75,6 @@ const CHOICES: &[&str] = &[
     "Ubuntu",
 ];
 
-/// On macOS most fonts are collections, so each face is found by its
-/// PostScript name: (family, files, regular face, bold face).
-#[cfg(target_os = "macos")]
-type MacFont = (
-    &'static str,
-    &'static [&'static str],
-    &'static str,
-    &'static str,
-);
-
-/// The interface font. San Francisco ships as one variable font, and the font
-/// library only draws its regular weight, which would lose the bold headings.
-/// Helvetica Neue was the system font before it and has every weight.
-#[cfg(target_os = "macos")]
-const SYSTEM: MacFont = (
-    "Helvetica Neue",
-    &["HelveticaNeue.ttc"],
-    "HelveticaNeue",
-    "HelveticaNeue-Bold",
-);
-
-#[cfg(target_os = "macos")]
-#[rustfmt::skip]
-const CHOICES: &[MacFont] = &[
-    ("American Typewriter", &["AmericanTypewriter.ttc"], "AmericanTypewriter", "AmericanTypewriter-Bold"),
-    ("Arial", &["Arial.ttf", "Arial Bold.ttf"], "ArialMT", "Arial-BoldMT"),
-    ("Avenir", &["Avenir.ttc"], "Avenir-Book", "Avenir-Heavy"),
-    ("Avenir Next", &["Avenir Next.ttc"], "AvenirNext-Regular", "AvenirNext-DemiBold"),
-    ("Baskerville", &["Baskerville.ttc"], "Baskerville", "Baskerville-SemiBold"),
-    ("Charter", &["Charter.ttc"], "Charter-Roman", "Charter-Bold"),
-    ("Courier New", &["Courier New.ttf", "Courier New Bold.ttf"], "CourierNewPSMT", "CourierNewPS-BoldMT"),
-    ("Futura", &["Futura.ttc"], "Futura-Medium", "Futura-Bold"),
-    ("Georgia", &["Georgia.ttf", "Georgia Bold.ttf"], "Georgia", "Georgia-Bold"),
-    ("Gill Sans", &["GillSans.ttc"], "GillSans", "GillSans-SemiBold"),
-    ("Helvetica", &["Helvetica.ttc"], "Helvetica", "Helvetica-Bold"),
-    SYSTEM,
-    ("Menlo", &["Menlo.ttc"], "Menlo-Regular", "Menlo-Bold"),
-    ("Optima", &["Optima.ttc"], "Optima-Regular", "Optima-Bold"),
-    ("Palatino", &["Palatino.ttc"], "Palatino-Roman", "Palatino-Bold"),
-    ("SF Pro", &["SF-Pro-Text-Regular.otf", "SF-Pro-Text-Semibold.otf"], "SFProText-Regular", "SFProText-Semibold"),
-    ("Tahoma", &["Tahoma.ttf", "Tahoma Bold.ttf"], "Tahoma", "Tahoma-Bold"),
-    ("Times New Roman", &["Times New Roman.ttf", "Times New Roman Bold.ttf"], "TimesNewRomanPSMT", "TimesNewRomanPS-BoldMT"),
-    ("Trebuchet MS", &["Trebuchet MS.ttf", "Trebuchet MS Bold.ttf"], "TrebuchetMS", "TrebuchetMS-Bold"),
-    ("Verdana", &["Verdana.ttf", "Verdana Bold.ttf"], "Verdana", "Verdana-Bold"),
-];
-
-/// Which face of a font file or collection has this PostScript name.
-#[cfg(any(target_os = "macos", test))]
-fn face_named(bytes: &[u8], postscript: &str) -> Option<u32> {
-    let count = ttf_parser::fonts_in_collection(bytes).unwrap_or(1);
-    (0..count).find(|&i| {
-        let Ok(face) = ttf_parser::Face::parse(bytes, i) else {
-            return false;
-        };
-        face.names()
-            .into_iter()
-            .filter(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
-            // Old Mac names are not Unicode, but PostScript names are ASCII.
-            .any(|n| match n.to_string() {
-                Some(s) => s == postscript,
-                None => n.name == postscript.as_bytes(),
-            })
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn mac_face(files: &[&str], postscript: &str) -> Option<Found> {
-    let mut dirs = vec![
-        PathBuf::from("/System/Library/Fonts"),
-        PathBuf::from("/System/Library/Fonts/Supplemental"),
-        PathBuf::from("/Library/Fonts"),
-    ];
-    if let Some(home) = std::env::var_os("HOME") {
-        dirs.push(PathBuf::from(home).join("Library/Fonts"));
-    }
-    for path in dirs
-        .iter()
-        .flat_map(|d| files.iter().map(move |f| d.join(f)))
-    {
-        let Ok(file) = std::fs::File::open(&path) else {
-            continue;
-        };
-        // SAFETY: as in `load`; the map is dropped before returning.
-        let Ok(map) = (unsafe { memmap2::Mmap::map(&file) }) else {
-            continue;
-        };
-        if let Some(index) = face_named(&map, postscript) {
-            return Some(Found { path, index });
-        }
-    }
-    None
-}
-
 /// Windows keeps fonts in the system folder, and fonts installed for one
 /// user in their own folder.
 #[cfg(windows)]
@@ -243,15 +150,7 @@ pub fn available() -> &'static [String] {
                 .map(|name| name.to_string())
                 .collect()
         }
-        #[cfg(target_os = "macos")]
-        {
-            CHOICES
-                .iter()
-                .filter(|(_, files, regular, _)| mac_face(files, regular).is_some())
-                .map(|(name, _, _, _)| name.to_string())
-                .collect()
-        }
-        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             Vec::new()
         }
@@ -271,12 +170,7 @@ fn chosen(family: &str) -> Option<(Found, Option<Found>)> {
         let bold = fc_family(family, "SemiBold").or_else(|| fc_family(family, "Bold"));
         Some((regular, bold))
     }
-    #[cfg(target_os = "macos")]
-    {
-        let (_, files, regular, bold) = CHOICES.iter().find(|(n, _, _, _)| *n == family)?;
-        Some((mac_face(files, regular)?, mac_face(files, bold)))
-    }
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = family;
         None
@@ -299,15 +193,7 @@ fn regular() -> Option<Found> {
             ])
         })
     }
-    #[cfg(target_os = "macos")]
-    {
-        // Every Mac has Helvetica Neue; the others are for a system where
-        // Apple moved it.
-        mac_face(SYSTEM.1, SYSTEM.2)
-            .or_else(|| mac_face(&["Helvetica.ttc"], "Helvetica"))
-            .or_else(|| first_existing(&[("/System/Library/Fonts/SFNS.ttf", 0)]))
-    }
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         None
     }
@@ -330,11 +216,7 @@ fn strong() -> Option<Found> {
             })
             .or_else(|| fc_match("sans-serif:style=Bold"))
     }
-    #[cfg(target_os = "macos")]
-    {
-        mac_face(SYSTEM.1, SYSTEM.3).or_else(|| mac_face(&["Helvetica.ttc"], "Helvetica-Bold"))
-    }
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         None
     }
@@ -370,31 +252,7 @@ fn cjk() -> Option<Found> {
                 ])
             })
     }
-    #[cfg(target_os = "macos")]
-    {
-        first_existing(&[
-            ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
-            ("/System/Library/Fonts/PingFang.ttc", 0),
-            ("/System/Library/Fonts/STHeiti Medium.ttc", 0),
-            ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
-        ])
-    }
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    {
-        None
-    }
-}
-
-/// Korean on macOS, where the fonts for Chinese and Japanese have no Hangul.
-fn hangul() -> Option<Found> {
-    #[cfg(target_os = "macos")]
-    {
-        first_existing(&[
-            ("/System/Library/Fonts/AppleSDGothicNeo.ttc", 0),
-            ("/System/Library/Fonts/Supplemental/AppleGothic.ttf", 0),
-        ])
-    }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         None
     }
@@ -526,26 +384,20 @@ pub fn install(ctx: &egui::Context, with_cjk: bool, family: &str) {
     strong_stack.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
 
     if with_cjk {
-        let mut found = false;
-        for (name, font) in [("cjk", cjk()), ("hangul", hangul())] {
-            let Some(fd) = font.as_ref().and_then(load) else {
-                continue;
-            };
-            found = true;
-            fonts.font_data.insert(name.into(), Arc::new(fd));
+        if let Some(fd) = cjk().as_ref().and_then(load) {
+            fonts.font_data.insert("cjk".into(), Arc::new(fd));
             fonts
                 .families
                 .get_mut(&FontFamily::Proportional)
                 .unwrap()
-                .push(name.into());
+                .push("cjk".into());
             fonts
                 .families
                 .get_mut(&FontFamily::Monospace)
                 .unwrap()
-                .push(name.into());
-            strong_stack.push(name.into());
-        }
-        if !found {
+                .push("cjk".into());
+            strong_stack.push("cjk".into());
+        } else {
             log::info!("No CJK font found on this system");
         }
     }
@@ -558,42 +410,6 @@ pub fn install(ctx: &egui::Context, with_cjk: bool, family: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Faces are found by name. egui's own Ubuntu Light stands in for the
-    /// macOS fonts, which are not on every machine.
-    #[test]
-    fn finds_faces_by_name() {
-        let fonts = FontDefinitions::default();
-        let bytes = &fonts.font_data["Ubuntu-Light"].font;
-        assert_eq!(face_named(bytes, "Ubuntu-Light"), Some(0));
-        assert_eq!(face_named(bytes, "Ubuntu-Bold"), None);
-        // A real collection, given by hand: TET_TTC=file:PostScriptName:index
-        if let Ok(v) = std::env::var("TET_TTC") {
-            let mut p = v.split(':');
-            let bytes = std::fs::read(p.next().unwrap()).unwrap();
-            let index = face_named(&bytes, p.next().unwrap());
-            assert_eq!(index, p.next().and_then(|i| i.parse().ok()));
-        }
-    }
-
-    /// Every macOS font that ships with the system must be found there, since
-    /// names and files cannot be checked anywhere else.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_fonts_are_found() {
-        assert!(mac_face(SYSTEM.1, SYSTEM.2).is_some(), "interface font");
-        assert!(mac_face(SYSTEM.1, SYSTEM.3).is_some(), "bold font");
-        assert!(cjk().is_some(), "CJK font");
-        assert!(hangul().is_some(), "Korean font");
-        for name in available() {
-            let (_, bold) = chosen(name).unwrap();
-            assert!(bold.is_some(), "{name} has no bold face");
-        }
-        for name in ["Arial", "Courier New", "Georgia", "Menlo", "Verdana"] {
-            assert!(available().iter().any(|n| n == name), "{name} is missing");
-        }
-        println!("{:?}", available());
-    }
 
     /// A matched font's capitals end up the reference's height and centred
     /// where the reference's are.

@@ -341,17 +341,5 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     style.spacing.scroll = egui::style::ScrollStyle::thin();
     style.interaction.selectable_labels = false;
     style.animation_time = 0.12;
-    // egui keeps one style for a light system and one for a dark one, and swaps
-    // them when the system changes. The theme is chosen in Settings, so both
-    // get it.
-    let style = std::sync::Arc::new(style);
-    ctx.set_style_of(egui::Theme::Dark, style.clone());
-    ctx.set_style_of(egui::Theme::Light, style);
-    // The title bar on macOS follows the system unless told otherwise.
-    #[cfg(target_os = "macos")]
-    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if p.dark {
-        egui::SystemTheme::Dark
-    } else {
-        egui::SystemTheme::Light
-    }));
+    ctx.set_style(style);
 }

@@ -7,8 +7,6 @@ mod covers;
 mod fonts;
 mod i18n;
 mod library;
-#[cfg(target_os = "macos")]
-mod macos;
 mod media;
 mod metadata;
 mod paths;
@@ -23,18 +21,14 @@ pub const APP_URL: &str = "https://github.com/JackyTEC/Tetplayer";
 
 /// Window icon, drawn in code so there is no image file to ship: a disc
 /// with a play triangle whose centroid sits exactly on the disc's centre.
-#[cfg(any(not(target_os = "macos"), test))]
-fn icon() -> eframe::egui::IconData {
-    draw_icon(64, 31.5)
-}
-
 /// Each pixel is sampled 4x4 times for smooth edges.
-fn draw_icon(n: usize, radius: f32) -> eframe::egui::IconData {
+fn icon() -> eframe::egui::IconData {
+    const N: usize = 64;
     const SS: usize = 4;
-    let c = n as f32 / 2.0;
+    let c = N as f32 / 2.0;
+    let radius = c - 0.5;
     // Triangle pointing right, centroid at (0, 0).
-    let k = radius / 31.5;
-    let tri = [(-9.0 * k, -15.0 * k), (-9.0 * k, 15.0 * k), (18.0 * k, 0.0)];
+    let tri = [(-9.0f32, -15.0f32), (-9.0, 15.0), (18.0, 0.0)];
     let inside_tri = |x: f32, y: f32| {
         let s = |(ax, ay): (f32, f32), (bx, by): (f32, f32)| {
             (bx - ax) * (y - ay) - (by - ay) * (x - ax)
@@ -44,9 +38,9 @@ fn draw_icon(n: usize, radius: f32) -> eframe::egui::IconData {
     };
     let disc = (0xf0u8, 0x54u8, 0x5cu8);
     let mark = (0x14u8, 0x14u8, 0x15u8);
-    let mut rgba = vec![0u8; n * n * 4];
-    for py in 0..n {
-        for px in 0..n {
+    let mut rgba = vec![0u8; N * N * 4];
+    for py in 0..N {
+        for px in 0..N {
             let (mut in_disc, mut in_mark) = (0u32, 0u32);
             for sy in 0..SS {
                 for sx in 0..SS {
@@ -60,7 +54,7 @@ fn draw_icon(n: usize, radius: f32) -> eframe::egui::IconData {
                     }
                 }
             }
-            let i = (py * n + px) * 4;
+            let i = (py * N + px) * 4;
             if in_disc == 0 {
                 continue;
             }
@@ -74,60 +68,8 @@ fn draw_icon(n: usize, radius: f32) -> eframe::egui::IconData {
     }
     eframe::egui::IconData {
         rgba,
-        width: n as u32,
-        height: n as u32,
-    }
-}
-
-/// The macOS app icon: the same disc on a dark rounded square with a margin,
-/// the shape every Mac app icon has. Sizes are Apple's for a 1024-pixel icon.
-/// `packaging/macos/Tetplayer.icns` is made from this; see the test below.
-#[cfg(any(target_os = "macos", test))]
-fn mac_icon(n: usize) -> eframe::egui::IconData {
-    const SS: usize = 4;
-    let k = n as f32 / 1024.0;
-    let (half, corner) = (412.0 * k, 185.0 * k);
-    let c = n as f32 / 2.0;
-    let mut icon = draw_icon(n, 268.0 * k);
-    let plate = [0x26u8, 0x26, 0x28];
-    for py in 0..n {
-        for px in 0..n {
-            let mut covered = 0u32;
-            for s in 0..SS * SS {
-                let x = px as f32 + ((s % SS) as f32 + 0.5) / SS as f32 - c;
-                let y = py as f32 + ((s / SS) as f32 + 0.5) / SS as f32 - c;
-                let dx = (x.abs() - (half - corner)).max(0.0);
-                let dy = (y.abs() - (half - corner)).max(0.0);
-                covered += (dx * dx + dy * dy <= corner * corner) as u32;
-            }
-            // The disc lies wholly inside the plate, so draw it on top.
-            let i = (py * n + px) * 4;
-            let disc = icon.rgba[i + 3] as f32 / 255.0;
-            for (j, p) in plate.iter().enumerate() {
-                let v = icon.rgba[i + j] as f32;
-                icon.rgba[i + j] = (*p as f32 + (v - *p as f32) * disc).round() as u8;
-            }
-            icon.rgba[i + 3] = (covered * 255 / (SS * SS) as u32) as u8;
-        }
-    }
-    icon
-}
-
-/// The icon to set while running. An app bundle has its own icon in every
-/// size, so there it stays as it is.
-fn window_icon() -> eframe::egui::IconData {
-    #[cfg(target_os = "macos")]
-    {
-        let exe = std::env::current_exe().unwrap_or_default();
-        if paths::bundle_contents(&exe).is_some() {
-            Default::default()
-        } else {
-            mac_icon(256)
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        icon()
+        width: N as u32,
+        height: N as u32,
     }
 }
 
@@ -199,9 +141,6 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
-    #[cfg(target_os = "macos")]
-    macos::listen_for_files();
-
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
         viewport: eframe::egui::ViewportBuilder::default()
@@ -210,7 +149,7 @@ fn main() -> eframe::Result<()> {
             .with_inner_size([1200.0, 780.0])
             .with_min_inner_size([860.0, 560.0])
             .with_drag_and_drop(true)
-            .with_icon(std::sync::Arc::new(window_icon())),
+            .with_icon(std::sync::Arc::new(icon())),
         // Keep GPU memory small: no multisampling, no depth or stencil buffers.
         multisampling: 0,
         depth_buffer: 0,
@@ -227,47 +166,6 @@ fn main() -> eframe::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    /// Writes the macOS icon file when `TET_ICNS_OUT` names one. An .icns file
-    /// is a list of PNG pictures, each after a type and its length.
-    #[test]
-    fn mac_icon_fits_its_square() {
-        let small = super::mac_icon(64);
-        let alpha = |x: usize, y: usize| small.rgba[(y * 64 + x) * 4 + 3];
-        assert_eq!((alpha(0, 0), alpha(32, 2)), (0, 0));
-        assert_eq!((alpha(32, 32), alpha(10, 32)), (255, 255));
-        let Ok(path) = std::env::var("TET_ICNS_OUT") else {
-            return;
-        };
-        let mut body = Vec::new();
-        for (kind, size) in [
-            (b"icp4", 16),
-            (b"icp5", 32),
-            (b"ic11", 32),
-            (b"ic12", 64),
-            (b"ic07", 128),
-            (b"ic13", 256),
-            (b"ic08", 256),
-            (b"ic14", 512),
-            (b"ic09", 512),
-            (b"ic10", 1024),
-        ] {
-            let icon = super::mac_icon(size);
-            let mut png = std::io::Cursor::new(Vec::new());
-            image::RgbaImage::from_raw(icon.width, icon.height, icon.rgba)
-                .unwrap()
-                .write_to(&mut png, image::ImageFormat::Png)
-                .unwrap();
-            let png = png.into_inner();
-            body.extend_from_slice(kind);
-            body.extend_from_slice(&(png.len() as u32 + 8).to_be_bytes());
-            body.extend_from_slice(&png);
-        }
-        let mut file = b"icns".to_vec();
-        file.extend_from_slice(&(body.len() as u32 + 8).to_be_bytes());
-        file.extend_from_slice(&body);
-        std::fs::write(path, file).unwrap();
-    }
-
     /// The play mark's centre of mass sits on the icon's centre.
     #[test]
     fn icon_mark_is_centred() {

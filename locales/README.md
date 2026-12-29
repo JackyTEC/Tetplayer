@@ -24,11 +24,6 @@ program finds the text.
 Words in braces, such as `{count}`, `{name}` or `{title}`, are replaced by
 the program. Keep them, but you can move them within the sentence.
 
-A key ending in `_mac` is the text used on macOS instead of the one without it.
-
-On macOS, do not edit the files inside the app. Put your copy in a `locales`
-folder in Tetplayer's data folder, `~/Library/Application Support/Tetplayer`.
-
 Some entries come in two forms:
 
 ```toml

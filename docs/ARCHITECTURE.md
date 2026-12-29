@@ -15,8 +15,7 @@ src/
   covers.rs         cover cache on disk + texture cache in memory
   analysis.rs       the "Check audio" measurements
   ytdlp.rs          finding/installing yt-dlp, video details, downloads
-  media.rs          Windows SMTC / macOS Now Playing / Linux MPRIS (souvlaki)
-  macos.rs          macOS only: files opened from Finder and the Dock
+  media.rs          Windows SMTC / Linux MPRIS through souvlaki
   plugins.rs        Lua host and the tet.* API
   library/
     mod.rs          Library: tracks in memory, albums and artists derived
@@ -101,22 +100,6 @@ that is being rewritten.
 - `settings.toml` is plain TOML; unknown keys are ignored and missing ones
   take defaults.
 - `plugin-data/<id>/` belongs to each plugin.
-
-## macOS
-
-The same code runs on all three systems; the differences are small `cfg`
-branches where they matter. On macOS:
-
-- `macos.rs` receives files opened from Finder or dropped on the Dock icon.
-- `packaging/macos/package.sh` builds `Tetplayer.app` and a disk image.
-  Resources are in `Contents/Resources` and Deno in `Contents/Helpers`.
-- The data folder comes first when looking for `locales`, `themes` and
-  `plugins`, because files inside a signed app must not be changed.
-- Text that reads differently there has a second key ending in `_mac`, read
-  with `t_os()`.
-- `packaging/macos/Tetplayer.icns` is drawn by `mac_icon` in `main.rs`. After
-  changing it, run
-  `TET_ICNS_OUT=packaging/macos/Tetplayer.icns cargo test mac_icon`.
 
 ## Common changes
 
