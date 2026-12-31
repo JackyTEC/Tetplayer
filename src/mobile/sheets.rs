@@ -164,6 +164,8 @@ pub fn show(ctx: &egui::Context, cx: &mut Cx) {
         .order(egui::Order::Foreground)
         .anchor(Align2::LEFT_BOTTOM, vec2(0.0, -bottom))
         .show(ctx, |ui| {
+            // Else the list only gets the room it had in the frame before.
+            ui.set_max_height(screen.height());
             egui::Frame::new()
                 .fill(pal.sidebar)
                 .corner_radius(CornerRadius {
