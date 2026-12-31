@@ -32,6 +32,10 @@ songs = { one = "1 song", other = "{count} songs" }
 
 `one` is used when the number is exactly 1, `other` for every other number.
 
+Text under `[phone.…]` replaces the text of the same name in the Android
+version, where the wording has to differ: `[phone.playlist] empty` is shown
+instead of `[playlist] empty`. Anything not listed there is the same on both.
+
 ## Adding a language
 
 1. Copy `en.toml` to a new file named after the language code, for example

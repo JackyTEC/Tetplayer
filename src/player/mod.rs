@@ -69,6 +69,17 @@ impl Engine {
     }
 
     pub fn load(&self, path: PathBuf, gain_db: f32, paused: bool, start: Duration) {
+        // Between two songs it must not look as if playing had stopped, or
+        // Android's controls would let the phone go to sleep there.
+        if cfg!(target_os = "android") {
+            let mut s = self.status.lock().unwrap();
+            s.state = if paused {
+                State::Paused
+            } else {
+                State::Playing
+            };
+            s.position = start;
+        }
         let _ = self.tx.send(Cmd::Load {
             path,
             gain_db,
@@ -91,7 +102,6 @@ impl Engine {
         self.status.lock().unwrap().position = to;
         let _ = self.tx.send(Cmd::Seek(to));
     }
-    /// `v` is the slider value 0..=1; a cubic curve makes it feel even.
     /// `v` is the slider position. Squared, half way is about -12 dB and 10%
     /// about -40 dB: even steps for the ear, and silence at 0. (Cubing it
     /// made the bottom half too quiet.)

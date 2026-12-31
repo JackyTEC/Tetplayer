@@ -8,7 +8,7 @@ use ndk::audio::{
     AudioCallbackResult, AudioDirection, AudioFormat, AudioPerformanceMode, AudioSharingMode,
     AudioStream, AudioStreamBuilder,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -116,8 +116,25 @@ impl Playing {
     }
 }
 
+/// How long AAudio's thread has to stay away before its stream is closed.
+const QUIET: Duration = Duration::from_millis(100);
+
+/// When AAudio's thread was last here.
+struct Visits {
+    since: Instant,
+    /// Milliseconds after `since`; `u64::MAX` while it is here.
+    last: AtomicU64,
+}
+
+impl Visits {
+    fn now(&self) -> u64 {
+        self.since.elapsed().as_millis() as u64
+    }
+}
+
 struct Output {
     stream: AudioStream,
+    visits: Arc<Visits>,
     rate: i32,
     /// Set when headphones were unplugged or another speaker took over.
     lost: Arc<AtomicBool>,
@@ -138,6 +155,11 @@ impl Output {
         let lost = Arc::new(AtomicBool::new(false));
         let gone = lost.clone();
         let playing = playing.clone();
+        let visits = Arc::new(Visits {
+            since: Instant::now(),
+            last: AtomicU64::new(0),
+        });
+        let visit = visits.clone();
         // Without being told otherwise AAudio takes it for music.
         let mut b = AudioStreamBuilder::new()
             .map_err(|e| e.to_string())?
@@ -151,6 +173,7 @@ impl Output {
         }
         let stream = b
             .data_callback(Box::new(move |s, data, frames| {
+                visit.last.store(u64::MAX, Ordering::SeqCst);
                 let channels = s.channel_count().max(1) as usize;
                 // SAFETY: AAudio gives room for `frames` frames of floats.
                 let out = unsafe {
@@ -161,6 +184,7 @@ impl Output {
                     Ok(mut p) => p.fill(out, channels, s.sample_rate() as u32),
                     Err(_) => out.fill(0.0),
                 }
+                visit.last.store(visit.now(), Ordering::SeqCst);
                 AudioCallbackResult::Continue
             }))
             .error_callback(Box::new(move |_, e| {
@@ -172,6 +196,7 @@ impl Output {
         let rate = stream.sample_rate();
         Ok(Self {
             stream,
+            visits,
             rate,
             lost,
             running: false,
@@ -196,6 +221,23 @@ impl Output {
     fn waiting(&self) -> Duration {
         let frames = self.stream.frames_written() - self.stream.frames_read();
         Duration::from_secs_f64(frames.max(0) as f64 / self.rate.max(1) as f64)
+    }
+}
+
+impl Drop for Output {
+    /// Up to Android 11, closing a stream while its thread is still on the
+    /// way out of a callback crashes the app, so stop it and wait for that.
+    fn drop(&mut self) {
+        let _ = self.stream.request_stop();
+        let from = self.visits.now();
+        for _ in 0..200 {
+            let last = self.visits.last.load(Ordering::SeqCst);
+            let quiet = self.visits.now().saturating_sub(last.max(from));
+            if last != u64::MAX && quiet >= QUIET.as_millis() as u64 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
@@ -255,6 +297,14 @@ pub fn run(rx: Receiver<Cmd>, status: Arc<Mutex<Status>>, repaint: impl Fn()) {
                 };
                 let rate = Buffered::sample_rate(&song);
                 let duration = song.total();
+                // Songs at the same rate follow each other without a gap.
+                if output.as_ref().is_some_and(|o| o.rate != rate as i32) {
+                    if let (State::Stopped, Some(o)) = (state, &output) {
+                        // Let the end of the song before be heard.
+                        std::thread::sleep(o.waiting().min(Duration::from_millis(600)));
+                    }
+                    output = None;
+                }
                 let old = {
                     let mut p = playing.lock().unwrap();
                     p.rate = rate;
@@ -276,10 +326,6 @@ pub fn run(rx: Receiver<Cmd>, status: Arc<Mutex<Status>>, repaint: impl Fn()) {
                 } else {
                     State::Playing
                 };
-                // Songs at the same rate follow each other without a gap.
-                if output.as_ref().is_some_and(|o| o.rate != rate as i32) {
-                    output = None;
-                }
                 let mut s = status.lock().unwrap();
                 s.state = state;
                 s.position = start;

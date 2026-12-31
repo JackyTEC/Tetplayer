@@ -1,12 +1,15 @@
 # How Tetplayer is put together
 
-A single Rust binary. The interface is [egui](https://github.com/emilk/egui)
+A single Rust binary, and a library for Android. The interface is [egui](https://github.com/emilk/egui)
 drawn with OpenGL; there is no web view.
 
 ```
 src/
-  main.rs           start-up, window options, --inspect
+  main.rs           starts the desktop app, --inspect
+  lib.rs            the modules, shared by desktop and Android
+  desktop.rs        window options, fonts, eframe
   app.rs            App: owns everything, turns commands into actions
+  session.rs        queue and position kept between runs (phones)
   paths.rs          where data and resource folders are
   settings.rs       settings.toml
   i18n.rs           loads locales/*.toml, t() / tf() / tn()
@@ -44,7 +47,21 @@ src/
     dialogs.rs      edit details, names, confirmations
     download.rs     the "Download from a link" dialog
     icons.rs        vector icons
+  mobile/           the phone interface; same View, Cmd and Core as ui/
+    mod.rs          tabs, pages, going back, insets
+    widgets.rs      bars, rows, buttons, sheets for touch
+    library.rs      albums, artists, songs, playlists, search
+    player.rs       mini player, full player, queue
+    sheets.rs       menus and choices that slide up
+    forms.rs        edit details
+    browse.rs       folder browser for importing
+    download.rs     download from a link
+    settings.rs
+  android/          system side for Android, see docs/ANDROID.md
 ```
+
+`ui/` and `mobile/` draw the same state and push the same commands, so an
+action added to `ui::Cmd` needs a button in both.
 
 ## The frame loop
 
@@ -104,7 +121,7 @@ that is being rewritten.
 ## Common changes
 
 **A new page.** Add a variant to `ui::View`, a function that draws it, a
-branch in `ui::draw`, and a sidebar entry if it needs one. Put its text in
+branch in `ui::draw` and in `mobile`, and a sidebar entry if it needs one. Put its text in
 `locales/en.toml`.
 
 **A new user action.** Add a `ui::Cmd` variant, push it from the view, and
@@ -149,3 +166,4 @@ when it applies in `quality::flags`, and describe it under `[quality.flag]`.
 `cargo test` runs the unit tests. `cargo run --release -- --inspect FILE...`
 shows what the metadata and analysis code make of real files.
 `TETPLAYER_DATA=/tmp/tet cargo run` uses a throwaway library.
+`cargo run --release -- --phone` shows the phone layout in a window.

@@ -502,6 +502,7 @@ impl App {
         };
         self.engine
             .load(tr.path.clone(), gain, false, resumed.unwrap_or_default());
+        self.core.status = self.engine.status();
         self.core.current = Some(id);
         self.core.queue.current = Some(id);
         self.listened_ms = if resumed.is_some() { listened } else { 0 };
