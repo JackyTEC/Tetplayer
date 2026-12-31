@@ -1,8 +1,8 @@
 //! Turns a file into a stream of interleaved `f32` samples.
 //!
 //! Symphonia handles demuxing for every container and decoding for most
-//! codecs. Opus is decoded with the pure-Rust `opus-decoder` crate because
-//! symphonia 0.5 has no Opus decoder, and YouTube downloads are usually Opus.
+//! codecs. Opus is decoded by `opus.rs`, because symphonia 0.5 cannot, and
+//! YouTube downloads are usually Opus.
 
 use std::fs::File;
 use std::path::Path;
@@ -19,10 +19,12 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::core::units::Time;
 
+use super::opus;
+
 enum Decoder {
     Symphonia(Box<dyn SymDecoder>),
     Opus {
-        dec: Box<opus_decoder::OpusDecoder>,
+        dec: opus::Decoder,
         pre_skip: usize,
         out: Vec<f32>,
     },
@@ -96,16 +98,15 @@ impl TrackSource {
             } else {
                 0
             };
-            let dec = opus_decoder::OpusDecoder::new(48_000, channels)
-                .map_err(|e| OpenError(format!("{e:?}")))?;
+            let dec = opus::Decoder::new(channels).map_err(OpenError)?;
             (
                 Decoder::Opus {
-                    dec: Box::new(dec),
+                    dec,
                     pre_skip,
-                    out: vec![0.0; 5760 * channels],
+                    out: vec![0.0; opus::MAX_FRAMES * channels],
                 },
                 channels as u16,
-                48_000,
+                opus::RATE,
                 pre_skip * channels,
             )
         } else {
@@ -212,18 +213,16 @@ impl TrackSource {
                     }
                     Err(_) => return false,
                 },
-                Decoder::Opus { dec, out, .. } => {
-                    match dec.decode_float(&packet.data, out, false) {
-                        Ok(n) => {
-                            let len = n * self.channels as usize;
-                            self.buf.extend_from_slice(&out[..len.min(out.len())]);
-                        }
-                        Err(e) => {
-                            log::debug!("opus decode error (skipping packet): {e:?}");
-                            continue;
-                        }
+                Decoder::Opus { dec, out, .. } => match dec.decode(&packet.data, out) {
+                    Ok(n) => {
+                        let len = n * self.channels as usize;
+                        self.buf.extend_from_slice(&out[..len.min(out.len())]);
                     }
-                }
+                    Err(e) => {
+                        log::debug!("opus decode error (skipping packet): {e}");
+                        continue;
+                    }
+                },
             }
             if self.skip > 0 {
                 let drop = self.skip.min(self.buf.len());

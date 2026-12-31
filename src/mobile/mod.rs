@@ -114,6 +114,14 @@ pub fn draw(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
     st.phone = Some(p);
 }
 
+/// Whether the page has the tabs and the small player below it.
+fn in_library(cx: &Cx) -> bool {
+    !cx.p.player
+        && !cx.p.queue
+        && cx.p.browse.is_none()
+        && !matches!(cx.st.dialog, Some(Dialog::Edit(_) | Dialog::Download(_)))
+}
+
 fn frame(ctx: &egui::Context, cx: &mut Cx) {
     let pal = palette_ctx(ctx);
     if cx.p.plugins_then.is_none() {
@@ -158,10 +166,7 @@ fn frame(ctx: &egui::Context, cx: &mut Cx) {
         }
     }
 
-    let library = !cx.p.player
-        && !cx.p.queue
-        && cx.p.browse.is_none()
-        && !matches!(cx.st.dialog, Some(Dialog::Edit(_) | Dialog::Download(_)));
+    let library = in_library(cx);
     let bar = egui::Frame::new().fill(pal.header);
     let under = if keyboard { ins.keyboard } else { ins.bottom };
     if library && !keyboard {
@@ -210,6 +215,10 @@ fn frame(ctx: &egui::Context, cx: &mut Cx) {
     forms::small_dialogs(ctx, cx);
     sheets::show(ctx, cx);
     toasts(ctx, cx, library, under);
+    if in_library(cx) != library {
+        // The tabs were drawn for the page before this tap.
+        ctx.request_discard("another kind of page");
+    }
 
     // Tapping the text tools must not end typing.
     if let Some(tool) = tool {

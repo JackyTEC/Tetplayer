@@ -7,6 +7,7 @@ pub mod buffered;
 mod device;
 #[cfg(target_os = "android")]
 use crate::android::audio as device;
+mod opus;
 pub mod queue;
 pub mod source;
 

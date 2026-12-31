@@ -8,7 +8,7 @@ contain code from these projects, each under its own licence:
 | [egui / eframe](https://github.com/emilk/egui) | Interface | MIT OR Apache-2.0 |
 | egui default fonts (Ubuntu, Hack, Noto Emoji, emoji-icon-font) | Fallback fonts | Ubuntu Font Licence, OFL-1.1, MIT |
 | [Symphonia](https://github.com/pdeljanov/Symphonia) | Audio decoding | MPL-2.0 |
-| [opus-decoder](https://crates.io/crates/opus-decoder) | Opus decoding | MIT OR Apache-2.0 |
+| [unsafe-libopus](https://github.com/DCNick3/unsafe-libopus), translated from [libopus](https://opus-codec.org) | Opus decoding | BSD-3-Clause |
 | [rodio](https://github.com/RustAudio/rodio) and [cpal](https://github.com/RustAudio/cpal) | Audio output | MIT OR Apache-2.0, Apache-2.0 |
 | [Lofty](https://github.com/Serial-ATA/lofty-rs) | Reading and writing tags | MIT OR Apache-2.0 |
 | [souvlaki](https://github.com/Sinono3/souvlaki) | Media keys, SMTC, MPRIS | MIT |

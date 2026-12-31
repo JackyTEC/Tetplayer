@@ -27,7 +27,7 @@ ab_glyph = "0.2.33"
 # Audio decoding.
 symphonia = { version = "0.5", default-features = false, features = ["all"] }
 # Opus is not in symphonia 0.5, so we decode it with a pure-Rust decoder.
-opus-decoder = "0.1"
+unsafe-libopus = "0.2"
 rustfft = "6"
 
 # Tags and audio properties.
