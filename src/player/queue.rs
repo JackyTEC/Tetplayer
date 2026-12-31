@@ -5,6 +5,7 @@
 //! through the context the user started from (an album, playlist, the song
 //! list, ...).
 
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 use crate::settings::Repeat;
@@ -27,7 +28,47 @@ pub struct Queue {
     rng: u64,
 }
 
+/// The queue as it is kept across restarts.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Saved {
+    context: Vec<i64>,
+    order: Vec<usize>,
+    pos: Option<usize>,
+    manual: Vec<i64>,
+    name: String,
+}
+
 impl Queue {
+    pub fn saved(&self) -> Saved {
+        Saved {
+            context: self.context.clone(),
+            order: self.order.clone(),
+            pos: self.pos,
+            manual: self.manual.iter().copied().collect(),
+            name: self.context_name.clone(),
+        }
+    }
+
+    /// Brings back a saved queue, without songs that are gone since.
+    pub fn restore(&mut self, s: Saved, current: Option<i64>, exists: impl Fn(i64) -> bool) {
+        let n = s.context.len();
+        if s.order.len() != n || s.order.iter().any(|&i| i >= n) || s.pos.is_some_and(|p| p >= n) {
+            return;
+        }
+        let mut gone: Vec<i64> = s.context.iter().chain(&s.manual).copied().collect();
+        gone.retain(|&id| !exists(id));
+        self.context = s.context;
+        self.order = s.order;
+        self.pos = s.pos;
+        self.manual = s.manual.into();
+        self.context_name = s.name;
+        self.current = current;
+        if !gone.is_empty() {
+            self.remove_everywhere(&gone);
+        }
+    }
+
     pub fn new(shuffle: bool, repeat: Repeat) -> Self {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -206,5 +247,36 @@ impl Queue {
 
     pub fn clear_manual(&mut self) {
         self.manual.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_and_restored() {
+        let mut q = Queue::new(false, Repeat::Off);
+        q.play_context(vec![1, 2, 3, 4], 1, "Album".into());
+        q.add(&[9, 2]);
+        let json = serde_json::to_string(&q.saved()).unwrap();
+
+        let mut r = Queue::new(false, Repeat::Off);
+        r.restore(serde_json::from_str(&json).unwrap(), Some(2), |_| true);
+        assert_eq!(r.current, Some(2));
+        assert_eq!(r.manual, [9, 2]);
+        assert_eq!(r.upcoming(9), [3, 4]);
+        assert_eq!(r.context_name, "Album");
+
+        // Song 3 was removed in the meantime.
+        let mut r = Queue::new(false, Repeat::Off);
+        r.restore(serde_json::from_str(&json).unwrap(), Some(2), |id| id != 3);
+        assert_eq!(r.upcoming(9), [4]);
+
+        // Nonsense is ignored.
+        let mut r = Queue::new(false, Repeat::Off);
+        let bad = r#"{"context":[1],"order":[5],"pos":0}"#;
+        r.restore(serde_json::from_str(bad).unwrap(), None, |_| true);
+        assert!(r.upcoming(9).is_empty());
     }
 }

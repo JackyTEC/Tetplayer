@@ -142,7 +142,9 @@ fn appearance(ui: &mut Ui, cx: &mut Cx, s: &mut Settings) {
     let langs = crate::i18n::available();
     let now = s.language.clone();
     let label = t("settings.language");
-    choice_row(ui, cx, label, langs, &now, now.clone(), |s, v| s.language = v);
+    choice_row(ui, cx, label, langs, &now, now.clone(), |s, v| {
+        s.language = v
+    });
     let themes = crate::theme::available();
     let now = s.theme.clone();
     let label = t("settings.theme");
@@ -163,7 +165,9 @@ fn appearance(ui: &mut Ui, cx: &mut Cx, s: &mut Settings) {
     ];
     let now = s.cjk_font;
     let label = t("settings.cjk");
-    choice_row(ui, cx, label, cjk, &now, String::new(), |s, v| s.cjk_font = v);
+    choice_row(ui, cx, label, cjk, &now, String::new(), |s, v| {
+        s.cjk_font = v
+    });
 
     widgets::section(ui, &t("settings.accent"));
     let pal = palette(ui);
@@ -328,7 +332,12 @@ fn downloads(ui: &mut Ui, cx: &mut Cx, s: &mut Settings) {
             let about = format!("{}  {}", js.name(), js.path.display());
             tool(ui, &t("settings.js_runtime"), &about, false);
         }
-        None => tool(ui, &t("settings.js_runtime"), &t("settings.js_missing"), true),
+        None => tool(
+            ui,
+            &t("settings.js_runtime"),
+            &t("settings.js_missing"),
+            true,
+        ),
     }
     match &core.tools.ffmpeg {
         Some(p) => tool(ui, "ffmpeg", &p.display().to_string(), false),
@@ -362,9 +371,8 @@ fn downloads(ui: &mut Ui, cx: &mut Cx, s: &mut Settings) {
 fn plugins(ui: &mut Ui, cx: &mut Cx, s: &mut Settings) {
     let core = cx.core;
     let changed = cx.p.plugins_then.as_ref().is_some_and(|(off, on)| {
-        let same = |a: &[String], b: &[String]| {
-            a.len() == b.len() && a.iter().all(|x| b.contains(x))
-        };
+        let same =
+            |a: &[String], b: &[String]| a.len() == b.len() && a.iter().all(|x| b.contains(x));
         !same(off, &s.disabled_plugins) || !same(on, &s.enabled_plugins)
     });
     if changed {
@@ -408,7 +416,10 @@ fn plugins(ui: &mut Ui, cx: &mut Cx, s: &mut Settings) {
     widgets::hint(ui, &t("settings.plugins_hint"));
     if let Some(dir) = crate::paths::user_dir() {
         let folder = dir.join("plugins").display().to_string();
-        widgets::hint(ui, &tf("phone.settings.plugin_folder", &[("folder", &folder)]));
+        widgets::hint(
+            ui,
+            &tf("phone.settings.plugin_folder", &[("folder", &folder)]),
+        );
     }
     widgets::switch(ui, &mut cx.st.show_plugin_log, &t("settings.plugin_log"));
     if cx.st.show_plugin_log {

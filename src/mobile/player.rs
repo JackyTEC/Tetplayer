@@ -199,39 +199,33 @@ pub fn full(ui: &mut Ui, cx: &mut Cx) {
         // Title, artist and album, with the heart next to them.
         ui.horizontal(|ui| {
             let w = ui.available_width() - TAP;
-            ui.allocate_ui_with_layout(
-                vec2(w, 86.0),
-                egui::Layout::top_down(Align::Min),
-                |ui| {
-                    ui.set_width(w);
-                    let title = strong(track.display_title()).size(pal.heading_size + 1.0);
-                    ui.add(egui::Label::new(title).truncate());
-                    let artist = ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(track.display_artist()).color(pal.accent),
-                        )
+            ui.allocate_ui_with_layout(vec2(w, 86.0), egui::Layout::top_down(Align::Min), |ui| {
+                ui.set_width(w);
+                let title = strong(track.display_title()).size(pal.heading_size + 1.0);
+                ui.add(egui::Label::new(title).truncate());
+                let artist = ui.add(
+                    egui::Label::new(egui::RichText::new(track.display_artist()).color(pal.accent))
                         .truncate()
                         .sense(Sense::click()),
+                );
+                if artist.clicked() {
+                    cx.go(View::Artist(if track.album_owner().is_empty() {
+                        t("common.unknown_artist")
+                    } else {
+                        track.album_owner().to_string()
+                    }));
+                }
+                if let Some(key) = core.lib.album_key_of(track) {
+                    let album = ui.add(
+                        egui::Label::new(muted(ui, &track.album))
+                            .truncate()
+                            .sense(Sense::click()),
                     );
-                    if artist.clicked() {
-                        cx.go(View::Artist(if track.album_owner().is_empty() {
-                            t("common.unknown_artist")
-                        } else {
-                            track.album_owner().to_string()
-                        }));
+                    if album.clicked() {
+                        cx.go(View::Album(key));
                     }
-                    if let Some(key) = core.lib.album_key_of(track) {
-                        let album = ui.add(
-                            egui::Label::new(muted(ui, &track.album))
-                                .truncate()
-                                .sense(Sense::click()),
-                        );
-                        if album.clicked() {
-                            cx.go(View::Album(key));
-                        }
-                    }
-                },
-            );
+                }
+            });
             let (icon, label) = if track.liked {
                 (Icon::HeartFilled, t("menu.unlike"))
             } else {
@@ -244,12 +238,21 @@ pub fn full(ui: &mut Ui, cx: &mut Cx) {
 
         // Position
         let (pos, len) = times(cx);
-        let now = if len > 0 { pos as f32 / len as f32 } else { 0.0 };
+        let now = if len > 0 {
+            pos as f32 / len as f32
+        } else {
+            0.0
+        };
         let shown = cx.st.seek_drag.unwrap_or(now);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
         let label = t("phone.player.position");
-        let (changed, finished) =
-            widgets::slider(ui, r.expand2(vec2(7.0, 0.0)), shown, Id::new("seek"), &label);
+        let (changed, finished) = widgets::slider(
+            ui,
+            r.expand2(vec2(7.0, 0.0)),
+            shown,
+            Id::new("seek"),
+            &label,
+        );
         if let Some(v) = changed {
             cx.st.seek_drag = Some(v);
         }
@@ -284,8 +287,20 @@ pub fn full(ui: &mut Ui, cx: &mut Cx) {
         };
         let shuffle = core.queue.shuffle;
         let buttons = [
-            (Icon::Shuffle, t("player.shuffle"), 24.0, shuffle, Cmd::SetShuffle(!shuffle)),
-            (Icon::Previous, t("player.previous"), 34.0, false, Cmd::Previous),
+            (
+                Icon::Shuffle,
+                t("player.shuffle"),
+                24.0,
+                shuffle,
+                Cmd::SetShuffle(!shuffle),
+            ),
+            (
+                Icon::Previous,
+                t("player.previous"),
+                34.0,
+                false,
+                Cmd::Previous,
+            ),
             (Icon::Next, t("player.next"), 34.0, false, Cmd::Next),
             (repeat, repeat_label, 24.0, repeating, Cmd::CycleRepeat),
         ];
@@ -353,8 +368,7 @@ pub fn full(ui: &mut Ui, cx: &mut Cx) {
                 cx.out.push(Cmd::ToggleMute);
             }
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), TAP), Sense::hover());
-            let (changed, _) =
-                widgets::slider(ui, r, vol, Id::new("volume"), &t("player.volume"));
+            let (changed, _) = widgets::slider(ui, r, vol, Id::new("volume"), &t("player.volume"));
             if let Some(v) = changed {
                 cx.out.push(Cmd::SetVolume(v));
             }
@@ -527,10 +541,8 @@ pub fn activity(ctx: &egui::Context, cx: &mut Cx) {
         .show(ctx, |ui| {
             let all = ui.max_rect();
             for (i, line) in lines.into_iter().enumerate() {
-                let r = Rect::from_min_size(
-                    all.min + vec2(0.0, i as f32 * h),
-                    vec2(all.width(), h),
-                );
+                let r =
+                    Rect::from_min_size(all.min + vec2(0.0, i as f32 * h), vec2(all.width(), h));
                 if line.open.is_some() {
                     let resp = ui.interact(r, Id::new(("activity", i)), Sense::click());
                     if resp.clicked() {

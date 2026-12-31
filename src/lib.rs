@@ -5,9 +5,9 @@ mod analysis;
 #[cfg(target_os = "android")]
 mod android;
 mod app;
+mod covers;
 #[cfg(not(target_os = "android"))]
 mod desktop;
-mod covers;
 mod fonts;
 mod i18n;
 mod library;
@@ -18,6 +18,7 @@ mod paths;
 mod platform;
 mod player;
 mod plugins;
+mod session;
 mod settings;
 mod theme;
 mod ui;

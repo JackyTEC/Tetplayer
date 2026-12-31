@@ -331,7 +331,11 @@ fn tabs(ui: &mut Ui, cx: &mut Cx) {
         egui::Stroke::new(1.0_f32, pal.border),
     );
     let items = [
-        (View::Phone(Page::Library), Icon::Album, t("sidebar.library")),
+        (
+            View::Phone(Page::Library),
+            Icon::Album,
+            t("sidebar.library"),
+        ),
         (
             View::Phone(Page::Playlists),
             Icon::Playlist,
@@ -343,10 +347,7 @@ fn tabs(ui: &mut Ui, cx: &mut Cx) {
     let here = current_tab(cx.st);
     let w = all.width() / items.len() as f32;
     for (i, (view, icon, label)) in items.into_iter().enumerate() {
-        let r = Rect::from_min_size(
-            pos2(all.left() + i as f32 * w, all.top()),
-            vec2(w, TABS_H),
-        );
+        let r = Rect::from_min_size(pos2(all.left() + i as f32 * w, all.top()), vec2(w, TABS_H));
         let resp = ui.interact(r, Id::new(("tab", i)), Sense::click());
         let on = here == view;
         let color = if on { pal.accent } else { pal.text_muted };

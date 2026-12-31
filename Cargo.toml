@@ -69,7 +69,7 @@ env_logger = { version = "0.11", default-features = false, features = ["auto-col
 # Drawing egui with OpenGL ES, on a surface Android gives us.
 egui_glow = { version = "0.31", default-features = false }
 glow = "0.16"
-khronos-egl = { version = "6", features = ["static"] }
+khronos-egl = { version = "6", features = ["static", "no-pkg-config"] }
 # AAudio output and native windows.
 ndk = { version = "0.9", default-features = false, features = ["audio", "api-level-26"] }
 jni = "0.21"

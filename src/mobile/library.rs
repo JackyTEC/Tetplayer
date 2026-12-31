@@ -295,11 +295,31 @@ pub fn hub(ui: &mut Ui, cx: &mut Cx) {
         let n = |n: usize| if n == 0 { String::new() } else { n.to_string() };
         let items = [
             (View::Recent, Icon::Recent, "sidebar.recent", String::new()),
-            (View::Artists, Icon::Artist, "sidebar.artists", n(lib.artists.len())),
-            (View::Albums, Icon::Album, "sidebar.albums", n(lib.albums.len())),
-            (View::Songs, Icon::Song, "sidebar.songs", n(lib.tracks.len())),
+            (
+                View::Artists,
+                Icon::Artist,
+                "sidebar.artists",
+                n(lib.artists.len()),
+            ),
+            (
+                View::Albums,
+                Icon::Album,
+                "sidebar.albums",
+                n(lib.albums.len()),
+            ),
+            (
+                View::Songs,
+                Icon::Song,
+                "sidebar.songs",
+                n(lib.tracks.len()),
+            ),
             (View::Liked, Icon::HeartFilled, "sidebar.liked", n(liked)),
-            (View::MostPlayed, Icon::Chart, "sidebar.most_played", String::new()),
+            (
+                View::MostPlayed,
+                Icon::Chart,
+                "sidebar.most_played",
+                String::new(),
+            ),
         ];
         for (view, icon, key, side) in items {
             if widgets::nav_row(ui, Some(icon), &t(key), &side, true).clicked() {
@@ -660,9 +680,9 @@ pub fn playlists(ui: &mut Ui, cx: &mut Cx) {
         });
     });
     if add {
-        cx.st.dialog = Some(Dialog::Name(
-            crate::ui::dialogs::NameDialog::new_playlist(Vec::new()),
-        ));
+        cx.st.dialog = Some(Dialog::Name(crate::ui::dialogs::NameDialog::new_playlist(
+            Vec::new(),
+        )));
     }
 }
 

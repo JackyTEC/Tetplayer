@@ -175,8 +175,7 @@ pub fn show(ctx: &egui::Context, cx: &mut Cx) {
                 .show(ui, |ui| {
                     ui.set_width(screen.width());
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    let (r, _) =
-                        ui.allocate_exact_size(vec2(screen.width(), 16.0), Sense::hover());
+                    let (r, _) = ui.allocate_exact_size(vec2(screen.width(), 16.0), Sense::hover());
                     let grip = Rect::from_center_size(r.center(), vec2(36.0, 4.0));
                     ui.painter()
                         .rect_filled(grip, CornerRadius::same(2), pal.border);

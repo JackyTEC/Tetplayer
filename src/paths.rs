@@ -135,8 +135,10 @@ pub fn resource_dirs(name: &str) -> Vec<PathBuf> {
 
 /// Folder where plugins can keep their own files.
 pub fn plugin_data_dir(plugin_id: &str) -> PathBuf {
-    let d = user_dir()
-        .unwrap_or_else(|| data_dir().to_path_buf())
+    // Chosen once: access to the phone's storage can change while running.
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    let d = ROOT
+        .get_or_init(|| user_dir().unwrap_or_else(|| data_dir().to_path_buf()))
         .join("plugin-data")
         .join(plugin_id);
     let _ = std::fs::create_dir_all(&d);

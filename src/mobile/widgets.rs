@@ -136,8 +136,7 @@ pub fn app_bar(
 pub fn bar(ui: &mut Ui, cx: &Cx, lead: Lead, add: impl FnOnce(&mut Ui, f32)) -> bool {
     let pal = palette(ui);
     let top = insets(ui.ctx()).top;
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), top + BAR_H), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), top + BAR_H), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, pal.header);
     let pattern = &cx.core.settings.pattern;
     if !pattern.is_empty() {
@@ -243,8 +242,7 @@ pub fn scroll<R>(ui: &mut Ui, salt: impl Hash, add: impl FnOnce(&mut Ui) -> R) -
 /// `n` rows of the same height, drawing only those in view. Works inside any
 /// scrolling page, after other content.
 pub fn rows(ui: &mut Ui, n: usize, h: f32, mut draw: impl FnMut(&mut Ui, usize, Rect)) {
-    let (all, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), n as f32 * h), Sense::hover());
+    let (all, _) = ui.allocate_exact_size(vec2(ui.available_width(), n as f32 * h), Sense::hover());
     let clip = ui.clip_rect();
     let first = ((clip.top() - all.top()) / h).floor().max(0.0) as usize;
     let last = (((clip.bottom() - all.top()) / h).ceil().max(0.0) as usize).min(n);
@@ -519,7 +517,12 @@ pub fn song_row(ui: &mut Ui, cx: &mut Cx, rect: Rect, id: Id, song: i64, row: So
                 CornerRadius::same((pal.cover_radius / 2).max(2)),
                 Color32::from_black_alpha(120),
             );
-            icons::paint(ui.painter(), slot.shrink(13.0), Icon::Speaker, Color32::WHITE);
+            icons::paint(
+                ui.painter(),
+                slot.shrink(13.0),
+                Icon::Speaker,
+                Color32::WHITE,
+            );
         }
     }
 
@@ -691,17 +694,12 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> bool {
         galley,
         pal.text,
     );
-    let track = Rect::from_center_size(
-        pos2(rect.right() - 23.0, rect.center().y),
-        vec2(46.0, 26.0),
-    );
+    let track =
+        Rect::from_center_size(pos2(rect.right() - 23.0, rect.center().y), vec2(46.0, 26.0));
     let k = ui.ctx().animate_bool(resp.id, *on);
     let fill = if *on { pal.accent } else { pal.border };
-    ui.painter().rect_filled(
-        track,
-        CornerRadius::same(13),
-        fill.gamma_multiply(alpha),
-    );
+    ui.painter()
+        .rect_filled(track, CornerRadius::same(13), fill.gamma_multiply(alpha));
     ui.painter().circle_filled(
         pos2(
             egui::lerp(track.left() + 13.0..=track.right() - 13.0, k),

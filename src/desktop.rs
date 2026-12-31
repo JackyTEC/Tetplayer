@@ -111,7 +111,9 @@ impl eframe::App for App {
         // so the clock moves, rarely when minimised, never when idle.
         let minimised = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
-        self.schedule(minimised, focused);
+        if let Some(d) = self.next_run(minimised, focused) {
+            ctx.request_repaint_after(d);
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

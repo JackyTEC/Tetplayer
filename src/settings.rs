@@ -84,7 +84,12 @@ impl Default for Settings {
         Self {
             language: "en".into(),
             theme: "dark".into(),
-            volume: 0.8,
+            // On a phone the volume keys do the work, so start at full.
+            volume: if cfg!(target_os = "android") {
+                1.0
+            } else {
+                0.8
+            },
             muted: false,
             shuffle: false,
             repeat: Repeat::Off,

@@ -85,13 +85,10 @@ impl Browser {
     /// choosing a folder to save in.
     fn shows(&self, path: &Path) -> bool {
         match self.kind {
-            "files" | "folder" => path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| {
-                    let e = e.to_ascii_lowercase();
-                    crate::metadata::AUDIO_EXTENSIONS.contains(&e.as_str())
-                }),
+            "files" | "folder" => path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                let e = e.to_ascii_lowercase();
+                crate::metadata::AUDIO_EXTENSIONS.contains(&e.as_str())
+            }),
             "ytdlp" => true,
             _ => false,
         }
@@ -140,8 +137,8 @@ pub fn page(ui: &mut Ui, cx: &mut Cx) {
         .map(|e| e.path.clone())
         .collect();
     let back = widgets::app_bar(ui, cx, lead, &heading, |ui| {
-        close = b.dir.is_some()
-            && icon_button(ui, Icon::Close, false, &t("common.close")).clicked();
+        close =
+            b.dir.is_some() && icon_button(ui, Icon::Close, false, &t("common.close")).clicked();
         if !all.is_empty()
             && icon_button(ui, Icon::Check, false, &t("phone.text.select_all")).clicked()
         {

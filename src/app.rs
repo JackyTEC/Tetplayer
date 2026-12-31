@@ -11,10 +11,11 @@ use crate::library::track::origin;
 use crate::library::{Analysis, Library, LookupState};
 use crate::media::{self, Media};
 use crate::metadata::online::{self, Outcome, Query};
+use crate::platform::{self, open_external, open_url, show_in_folder};
 use crate::player::queue::Queue;
 use crate::player::{Engine, State, Status};
-use crate::platform::{self, open_external, open_url, show_in_folder};
 use crate::plugins;
+use crate::session::Session;
 use crate::settings::{CjkFont, ImportMode, Repeat, Settings};
 use crate::ui::{self, Cmd, Dialog, UiState, View};
 
@@ -98,6 +99,8 @@ pub struct App {
     deferred_writes: std::collections::HashMap<i64, Option<Vec<u8>>>,
     /// Songs to move into their album folder once they stop playing.
     deferred_moves: std::collections::HashSet<i64>,
+    /// Where to continue the song from the last run, until it plays.
+    resume_at: Option<Duration>,
 }
 
 fn picked(kind: &str, paths: Vec<PathBuf>, ids: Vec<i64>) -> Option<Picked> {
@@ -110,9 +113,18 @@ fn picked(kind: &str, paths: Vec<PathBuf>, ids: Vec<i64>) -> Option<Picked> {
     }
 }
 
+/// For background work to say that there is something to pick up.
+#[cfg(not(target_os = "android"))]
 pub fn repainter(ctx: &egui::Context) -> impl Fn() + Send + Sync + Clone + 'static {
     let c = ctx.clone();
     move || c.request_repaint()
+}
+
+/// On Android this has to work while nothing is drawn, and egui then drops
+/// repeated requests.
+#[cfg(target_os = "android")]
+pub fn repainter(_ctx: &egui::Context) -> impl Fn() + Send + Sync + Clone + 'static {
+    crate::android::wake
 }
 
 impl App {
@@ -259,8 +271,12 @@ impl App {
             ytdlp_tried: false,
             deferred_writes: Default::default(),
             deferred_moves: Default::default(),
+            resume_at: None,
         };
         app.refresh_tools();
+        if phone {
+            app.restore_session();
+        }
         app.start_import(from_args, false, true);
         app
     }
@@ -270,6 +286,14 @@ impl App {
     /// screen off, when nothing is drawn.
     pub fn logic(&mut self) {
         self.core.status = self.engine.status();
+        if let (Some(at), State::Stopped) = (self.resume_at, self.core.status.state) {
+            self.core.status.position = at;
+            self.core.status.duration = self
+                .core
+                .current
+                .and_then(|id| self.core.lib.get(id))
+                .map(|t| Duration::from_millis(t.duration_ms));
+        }
         if self.core.status.error != self.last_error {
             if let Some(e) = &self.core.status.error {
                 self.ui.toast(tf("player.error", &[("error", e)]));
@@ -302,11 +326,12 @@ impl App {
         self.sync_media();
     }
 
-    /// Asks to run again when something will need it.
-    pub fn schedule(&self, minimised: bool, focused: bool) {
-        let ctx = &self.ctx;
+    /// How soon this has to run again when nothing else happens.
+    pub fn next_run(&self, minimised: bool, focused: bool) -> Option<Duration> {
+        let mut next: Option<Duration> = None;
+        let mut within = |d: Duration| next = Some(next.map_or(d, |n| n.min(d)));
         if self.settings_dirty.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(1100));
+            within(Duration::from_millis(1100));
         }
         if self.core.status.state == State::Playing {
             let every = if minimised {
@@ -316,15 +341,16 @@ impl App {
             } else {
                 1_000
             };
-            ctx.request_repaint_after(Duration::from_millis(every));
+            within(Duration::from_millis(every));
         }
         if let Some(t) = self.plugin_timer {
-            ctx.request_repaint_after(t);
+            within(t);
         }
         if self.import.is_some() || self.core.lookups_pending > 0 || !self.core.analysing.is_empty()
         {
-            ctx.request_repaint_after(Duration::from_millis(500));
+            within(Duration::from_millis(500));
         }
+        next
     }
 
     fn save_settings_if_due(&mut self) {
@@ -344,12 +370,127 @@ impl App {
         self.core.status.state = State::Stopped;
         self.flush_deferred_writes();
         self.core.settings.save();
+        if self.ui.phone.is_some() {
+            self.save_session();
+        }
+    }
+
+    // --- phones ---------------------------------------------------------
+
+    /// Going out of sight on a phone: the app may be ended without notice
+    /// from now on, so save everything that is only in memory.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn hidden(&mut self) {
+        if self.core.status.state == State::Stopped {
+            self.flush_deferred_writes();
+        }
+        if self.settings_dirty.take().is_some() {
+            self.core.settings.save();
+        }
+        self.save_session();
+    }
+
+    fn save_session(&self) {
+        let position = self.resume_at.unwrap_or(self.core.status.position);
+        Session {
+            queue: self.core.queue.saved(),
+            current: self.core.current,
+            position_ms: position.as_millis() as u64,
+            listened_ms: self.listened_ms,
+            counted: self.counted,
+            writes: self
+                .deferred_writes
+                .iter()
+                .map(|(id, cover)| (*id, cover.is_some()))
+                .collect(),
+            moves: self.deferred_moves.iter().copied().collect(),
+        }
+        .save();
+    }
+
+    /// Continues where the last run ended, paused.
+    fn restore_session(&mut self) {
+        let s = Session::load();
+        let exists = |id: i64| self.core.lib.get(id).is_some();
+        let current = s.current.filter(|id| exists(*id));
+        self.core.queue.restore(s.queue, current, exists);
+        for (id, with_cover) in s.writes {
+            if exists(id) {
+                let cover = with_cover.then(|| self.cover_bytes(id)).flatten();
+                self.deferred_writes.insert(id, cover);
+            }
+        }
+        let moves: Vec<i64> = s.moves.into_iter().filter(|id| exists(*id)).collect();
+        self.deferred_moves.extend(moves);
+        // Nothing plays yet, so what was waiting for that can be done.
+        self.flush_deferred_writes();
+        if current.is_some() {
+            self.core.current = current;
+            self.resume_at = Some(Duration::from_millis(s.position_ms));
+            self.listened_ms = s.listened_ms;
+            self.counted = s.counted;
+        }
+    }
+
+    /// Music another app opened with Tetplayer or shared with it.
+    #[cfg(target_os = "android")]
+    pub fn import(&mut self, paths: Vec<PathBuf>) {
+        self.start_import(paths, false, true);
+    }
+
+    /// Text another app shared: opens the download page for a link in it.
+    #[cfg(target_os = "android")]
+    pub fn open_link(&mut self, text: &str) {
+        let link = text
+            .split_whitespace()
+            .find(|w| w.starts_with("https://") || w.starts_with("http://"));
+        if let Some(link) = link {
+            self.apply(Cmd::OpenDownload(link.to_string()));
+        }
+    }
+
+    /// What to say while something runs that should be allowed to finish
+    /// with the screen off.
+    #[cfg(target_os = "android")]
+    pub fn working_on(&self) -> Option<String> {
+        use crate::ytdlp::State as Dl;
+        if self.core.import_progress.is_some() {
+            return Some(t("import.importing"));
+        }
+        match &self.core.download {
+            Dl::Downloading { title, .. } => {
+                return Some(format!("{} {title}", t("download.downloading")))
+            }
+            Dl::SettingUp | Dl::Fetching => return Some(t("download.fetching")),
+            _ => {}
+        }
+        if let Some(s) = self.core.plugin_status.first() {
+            return Some(s.clone());
+        }
+        if self.core.lookups_pending > 0 {
+            return Some(tn("lookup.pending", self.core.lookups_pending as u64));
+        }
+        self.core.tool_busy.clone()
+    }
+
+    /// Whether the page is light, for the icons in the system's bars.
+    #[cfg(target_os = "android")]
+    pub fn light_page(&self) -> bool {
+        !crate::ui::palette_ctx(&self.ctx).dark
     }
 
     // --- playback -------------------------------------------------------
 
     fn start_track(&mut self, id: i64) {
-        self.finish_current(false);
+        // Continuing the song from the last run is still the same play.
+        let resumed = self
+            .resume_at
+            .take()
+            .filter(|_| self.core.current == Some(id));
+        let (listened, counted) = (self.listened_ms, self.counted);
+        if resumed.is_none() {
+            self.finish_current(false);
+        }
         let Some(tr) = self.core.lib.get(id).cloned() else {
             return;
         };
@@ -360,11 +501,11 @@ impl App {
             0.0
         };
         self.engine
-            .load(tr.path.clone(), gain, false, Duration::ZERO);
+            .load(tr.path.clone(), gain, false, resumed.unwrap_or_default());
         self.core.current = Some(id);
         self.core.queue.current = Some(id);
-        self.listened_ms = 0;
-        self.counted = false;
+        self.listened_ms = if resumed.is_some() { listened } else { 0 };
+        self.counted = resumed.is_some() && counted;
         let cover = tr.cover.as_deref().map(crate::covers::cover_url);
         self.media.set_track(
             &tr.display_title(),
@@ -381,6 +522,9 @@ impl App {
             )));
         self.host.track_started(&tr);
         self.flush_deferred_writes();
+        if self.ui.phone.is_some() {
+            self.save_session();
+        }
     }
 
     /// Books the time spent on the current song. `skipped` is true when the
@@ -430,6 +574,7 @@ impl App {
 
     fn play_ids(&mut self, ids: Vec<i64>, start: usize, name: String) {
         if let Some(id) = self.core.queue.play_context(ids, start, name) {
+            self.resume_at = None; // Chosen anew, so from the beginning.
             self.start_track(id);
         }
     }
@@ -494,6 +639,10 @@ impl App {
 
     fn previous(&mut self) {
         if self.core.status.position > Duration::from_secs(3) {
+            if self.resume_at.is_some() {
+                self.resume_at = Some(Duration::ZERO);
+                return;
+            }
             self.engine.seek(Duration::ZERO);
             return;
         }
@@ -949,8 +1098,7 @@ impl App {
         let start = self.core.settings.last_import_dir.clone();
         let rp = repainter(&self.ctx);
         std::thread::spawn(move || {
-            let picked =
-                platform::pick(kind, start.as_deref()).and_then(|p| picked(kind, p, ids));
+            let picked = platform::pick(kind, start.as_deref()).and_then(|p| picked(kind, p, ids));
             if let Some(p) = picked {
                 let _ = tx.send(p);
                 rp();
@@ -1138,6 +1286,10 @@ impl App {
             Cmd::Next => self.next(false),
             Cmd::Previous => self.previous(),
             Cmd::Seek(d) => {
+                if self.resume_at.is_some() {
+                    self.resume_at = Some(d);
+                    return;
+                }
                 self.engine.seek(d);
                 self.core.status.position = d;
                 self.media
@@ -1273,7 +1425,11 @@ impl App {
                 }
             }
             Cmd::OpenUrl(u) => open_url(&u),
-            Cmd::OpenDataFolder => open_external(&crate::paths::data_dir().to_string_lossy()),
+            Cmd::OpenDataFolder => {
+                let dir = crate::paths::user_dir();
+                let dir = dir.as_deref().unwrap_or(crate::paths::data_dir());
+                open_external(&dir.to_string_lossy());
+            }
             Cmd::SortIntoAlbumFolders => {
                 let ids: Vec<i64> = self.core.lib.tracks.iter().map(|t| t.id).collect();
                 let moved = self.place_files(&ids);
@@ -1284,6 +1440,7 @@ impl App {
                     self.finish_current(true);
                     self.engine.stop();
                     self.core.current = None;
+                    self.resume_at = None;
                 }
                 self.core.queue.remove_everywhere(&ids);
                 self.core.lib.remove_tracks(&ids);

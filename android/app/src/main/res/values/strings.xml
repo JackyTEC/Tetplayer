@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only what Android itself shows. The app's own text is in locales/. -->
+<resources>
+    <string name="channel_playback">Now playing</string>
+    <string name="channel_work">Downloads and imports</string>
+    <string name="download_link">Download with Tetplayer</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="previous">Previous</string>
+</resources>
