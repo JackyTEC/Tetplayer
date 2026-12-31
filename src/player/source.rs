@@ -145,6 +145,13 @@ impl TrackSource {
         Ok(src)
     }
 
+    /// Samples left in the decoded packet. Always a whole number of frames;
+    /// zero only at the very end.
+    #[cfg(all(test, not(target_os = "android")))]
+    pub fn samples_left(&self) -> usize {
+        self.buf.len().saturating_sub(self.pos)
+    }
+
     pub fn channels(&self) -> u16 {
         self.channels
     }
@@ -299,31 +306,6 @@ impl Iterator for TrackSource {
     }
 }
 
-impl rodio::Source for TrackSource {
-    fn current_frame_len(&self) -> Option<usize> {
-        // rodio re-reads channels and sample rate after this many samples.
-        // Always a whole number of frames; zero only at the very end.
-        Some(self.buf.len().saturating_sub(self.pos))
-    }
-
-    fn channels(&self) -> u16 {
-        self.channels
-    }
-
-    fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    fn total_duration(&self) -> Option<Duration> {
-        self.total
-    }
-
-    fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
-        self.seek(pos)
-            .map_err(|e| rodio::source::SeekError::Other(Box::new(std::io::Error::other(e))))
-    }
-}
-
 /// Header-only probe used during import.
 pub struct ProbeInfo {
     pub codec: String,
@@ -420,24 +402,5 @@ pub fn codec_display(short: &str) -> (String, bool) {
         _ if s.starts_with("adpcm") => ("ADPCM".into(), false),
         "" => (String::new(), false),
         _ => (short.to_uppercase(), false),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn resampled_length() {
-        let Ok(path) = std::env::var("TET_TEST_AUDIO") else {
-            return;
-        };
-        let src = super::TrackSource::open(std::path::Path::new(&path), 0.0).unwrap();
-        let (ch, sr) = (src.channels(), src.sample_rate());
-        let total = src.total();
-        let n = rodio::source::UniformSourceIterator::<_, f32>::new(src, 2, 48_000).count();
-        eprintln!(
-            "{path}: {ch} ch {sr} Hz, total {total:?}, resampled frames {} = {:.2}s",
-            n / 2,
-            n as f64 / 2.0 / 48_000.0
-        );
     }
 }

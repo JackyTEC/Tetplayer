@@ -1,4 +1,4 @@
-//! System media controls.
+//! System media controls on the desktop, through souvlaki.
 //!
 //! - Windows: System Media Transport Controls, so the volume flyout, lock
 //!   screen, keyboard media keys and Bluetooth headsets work.
@@ -10,20 +10,7 @@ use souvlaki::{
 };
 use std::time::Duration;
 
-#[derive(Debug, Clone)]
-pub enum Event {
-    Play,
-    Pause,
-    Toggle,
-    Next,
-    Previous,
-    Stop,
-    SeekBy(f64),
-    SetPosition(Duration),
-    SetVolume(f64),
-    Raise,
-    Quit,
-}
+use super::Event;
 
 /// souvlaki's Linux backend panics on a background thread when there is no
 /// session bus (minimal window managers, containers), so check first.

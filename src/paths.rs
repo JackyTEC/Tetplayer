@@ -17,8 +17,7 @@ pub fn data_dir() -> &'static Path {
     DATA_DIR.get_or_init(|| {
         let dir = if let Ok(custom) = std::env::var("TETPLAYER_DATA") {
             PathBuf::from(custom)
-        } else if let Some(p) = directories::ProjectDirs::from("", "", "Tetplayer") {
-            let dir = p.data_dir().to_path_buf();
+        } else if let Some(dir) = system_data_dir("Tetplayer") {
             migrate_old_name(&dir);
             dir
         } else {
@@ -29,6 +28,32 @@ pub fn data_dir() -> &'static Path {
     })
 }
 
+#[cfg(not(target_os = "android"))]
+fn system_data_dir(app: &str) -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", app).map(|p| p.data_dir().to_path_buf())
+}
+
+/// Android has no such lookup; the app's folder is in `TETPLAYER_DATA`.
+#[cfg(target_os = "android")]
+fn system_data_dir(_app: &str) -> Option<PathBuf> {
+    None
+}
+
+/// The folder on Android where people can put their own themes, languages
+/// and plugins, and where plugins keep their files: the app's own data folder
+/// cannot be opened there. None on the desktop, or while Tetplayer may not
+/// use the phone's storage.
+pub fn user_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    {
+        crate::android::platform::user_dir()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
 /// The app used to be called Slopplayer. If its data folder exists and the
 /// new one does not, move it over so the library, settings and covers carry
 /// on.
@@ -36,9 +61,7 @@ fn migrate_old_name(new: &Path) {
     if new.exists() {
         return;
     }
-    let Some(old) =
-        directories::ProjectDirs::from("", "", "Slopplayer").map(|p| p.data_dir().to_path_buf())
-    else {
+    let Some(old) = system_data_dir("Slopplayer") else {
         return;
     };
     if !old.is_dir() {
@@ -72,6 +95,11 @@ pub fn settings_path() -> PathBuf {
 /// requested file.
 pub fn resource_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
+    // On Android: the folder people can edit, then what the app came with
+    // (unpacked into the data folder).
+    roots.extend(user_dir());
+    #[cfg(target_os = "android")]
+    roots.push(data_dir().join("bundled"));
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             roots.push(dir.to_path_buf());
@@ -107,7 +135,10 @@ pub fn resource_dirs(name: &str) -> Vec<PathBuf> {
 
 /// Folder where plugins can keep their own files.
 pub fn plugin_data_dir(plugin_id: &str) -> PathBuf {
-    let d = data_dir().join("plugin-data").join(plugin_id);
+    let d = user_dir()
+        .unwrap_or_else(|| data_dir().to_path_buf())
+        .join("plugin-data")
+        .join(plugin_id);
     let _ = std::fs::create_dir_all(&d);
     d
 }

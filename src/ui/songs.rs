@@ -1,6 +1,6 @@
 //! Song tables and the pages built from them.
 
-use eframe::egui::{self, vec2, Align, Layout, Sense, Ui};
+use egui::{self, vec2, Align, Layout, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 
 use super::icons::{self, Icon};
@@ -498,33 +498,43 @@ fn list_header(ui: &mut Ui, heading: &str, sub: &str, ids: &[i64], name: &str, o
     ui.add_space(14.0);
 }
 
-pub fn list_page(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>, view: &View) {
-    if core.lib.tracks.is_empty() {
-        super::empty_state(
-            ui,
-            &t("empty.library_title"),
-            &super::library_body(core),
-            out,
-            true,
-        );
-        return;
-    }
-    let (heading, sortable) = match view {
+/// The heading of a list of songs, and whether you can sort it.
+pub(crate) fn list_kind(view: &View) -> (String, bool) {
+    match view {
         View::Songs => (t("sidebar.songs"), true),
         View::NoAlbum => (t("albums.loose_title"), true),
         View::Recent => (t("sidebar.recent"), false),
         View::MostPlayed => (t("sidebar.most_played"), false),
         View::Liked => (t("sidebar.liked"), true),
         _ => (String::new(), true),
-    };
+    }
+}
 
+/// "12 songs, 48 minutes".
+pub(crate) fn count_and_length(core: &Core, ids: &[i64]) -> String {
+    let total: u64 = ids
+        .iter()
+        .filter_map(|i| core.lib.get(*i))
+        .map(|t| t.duration_ms)
+        .sum();
+    format!(
+        "{}, {}",
+        tn("count.songs", ids.len() as u64),
+        super::fmt_total(total)
+    )
+}
+
+/// The songs in one of the library's lists, in the chosen order. Kept until
+/// the library, the list or the order changes.
+pub(crate) fn list_ids(core: &Core, st: &mut UiState, view: &View) -> Vec<i64> {
+    let sortable = list_kind(view).1;
     let key = (core.lib.revision, view.clone(), st.sort, String::new());
     let cached = st
         .sorted_cache
         .as_ref()
         .filter(|c| (c.0, &c.1, c.2, &c.3) == (key.0, &key.1, key.2, &key.3))
         .map(|c| c.4.clone());
-    let ids = match cached {
+    match cached {
         Some(ids) => ids,
         None => {
             let mut ids: Vec<i64> = match view {
@@ -560,18 +570,23 @@ pub fn list_page(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>,
             st.sorted_cache = Some((key.0, key.1, key.2, key.3, ids.clone()));
             ids
         }
-    };
+    }
+}
 
-    let total: u64 = ids
-        .iter()
-        .filter_map(|i| core.lib.get(*i))
-        .map(|t| t.duration_ms)
-        .sum();
-    let sub = format!(
-        "{}, {}",
-        tn("count.songs", ids.len() as u64),
-        super::fmt_total(total)
-    );
+pub fn list_page(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>, view: &View) {
+    if core.lib.tracks.is_empty() {
+        super::empty_state(
+            ui,
+            &t("empty.library_title"),
+            &super::library_body(core),
+            out,
+            true,
+        );
+        return;
+    }
+    let (heading, sortable) = list_kind(view);
+    let ids = list_ids(core, st, view);
+    let sub = count_and_length(core, &ids);
     list_header(ui, &heading, &sub, &ids, &heading, out);
 
     if ids.is_empty() {
@@ -608,17 +623,7 @@ pub fn playlist_page(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<C
         ui.label(muted(ui, t("playlist.gone")));
         return;
     };
-    let total: u64 = p
-        .tracks
-        .iter()
-        .filter_map(|i| core.lib.get(*i))
-        .map(|t| t.duration_ms)
-        .sum();
-    let sub = format!(
-        "{}, {}",
-        tn("count.songs", p.tracks.len() as u64),
-        super::fmt_total(total)
-    );
+    let sub = count_and_length(core, &p.tracks);
     list_header(ui, &p.name, &sub, &p.tracks, &p.name, out);
     if p.tracks.is_empty() {
         ui.label(muted(ui, t("playlist.empty")));

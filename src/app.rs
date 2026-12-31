@@ -1,7 +1,6 @@
 //! Glue between the library, the audio engine, the OS media controls,
 //! plugins and the interface.
 
-use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -14,6 +13,7 @@ use crate::media::{self, Media};
 use crate::metadata::online::{self, Outcome, Query};
 use crate::player::queue::Queue;
 use crate::player::{Engine, State, Status};
+use crate::platform::{self, open_external, open_url, show_in_folder};
 use crate::plugins;
 use crate::settings::{CjkFont, ImportMode, Repeat, Settings};
 use crate::ui::{self, Cmd, Dialog, UiState, View};
@@ -82,6 +82,8 @@ pub struct App {
     cjk_loaded: bool,
     plugin_rev: u64,
     settings_dirty: Option<Instant>,
+    /// How soon a plugin's next timer is due.
+    plugin_timer: Option<Duration>,
     ctx: egui::Context,
     dl_tx: crossbeam_channel::Sender<crate::ytdlp::Msg>,
     dl_rx: crossbeam_channel::Receiver<crate::ytdlp::Msg>,
@@ -98,32 +100,28 @@ pub struct App {
     deferred_moves: std::collections::HashSet<i64>,
 }
 
-fn repainter(ctx: &egui::Context) -> impl Fn() + Send + Sync + Clone + 'static {
+fn picked(kind: &str, paths: Vec<PathBuf>, ids: Vec<i64>) -> Option<Picked> {
+    match kind {
+        "files" | "folder" => Some(Picked::Import(paths)),
+        "dlfolder" => paths.into_iter().next().map(Picked::DownloadFolder),
+        "ytdlp" => paths.into_iter().next().map(Picked::YtDlp),
+        "dlcover" => paths.into_iter().next().map(Picked::DownloadCover),
+        _ => paths.into_iter().next().map(|f| Picked::Cover(ids, f)),
+    }
+}
+
+pub fn repainter(ctx: &egui::Context) -> impl Fn() + Send + Sync + Clone + 'static {
     let c = ctx.clone();
     move || c.request_repaint()
 }
 
-/// Opens a file, folder or URL with the system's default handler.
-pub fn open_external(target: &str) {
-    #[cfg(windows)]
-    let r = std::process::Command::new("explorer").arg(target).spawn();
-    #[cfg(target_os = "linux")]
-    let r = std::process::Command::new("xdg-open").arg(target).spawn();
-    #[cfg(not(any(windows, target_os = "linux")))]
-    let r = std::process::Command::new("open").arg(target).spawn();
-    if let Err(e) = r {
-        log::warn!("Could not open {target}: {e}");
-    }
-}
-
 impl App {
-    pub fn new(cc: &eframe::CreationContext) -> Self {
-        let ctx = cc.egui_ctx.clone();
+    /// `phone` picks the touch layout in `mobile/` instead of the desktop one.
+    pub fn new(ctx: egui::Context, media: Media, phone: bool) -> Self {
         let settings = Settings::load();
         crate::i18n::init(&settings.language);
-        let palette = crate::theme::palette_for(&settings.theme, &settings.accent);
-        crate::theme::apply(&ctx, &palette);
-        ui::set_palette(&ctx, palette);
+        crate::i18n::use_phone_text(phone);
+        apply_theme(&ctx, &settings, phone);
 
         let lib = match Library::open() {
             Ok(l) => l,
@@ -145,18 +143,6 @@ impl App {
 
         let engine = Engine::start(repainter(&ctx));
         engine.set_volume(if settings.muted { 0.0 } else { settings.volume });
-
-        #[cfg(windows)]
-        let hwnd = {
-            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            cc.window_handle().ok().and_then(|h| match h.as_raw() {
-                RawWindowHandle::Win32(w) => Some(w.hwnd.get() as *mut std::ffi::c_void),
-                _ => None,
-            })
-        };
-        #[cfg(not(windows))]
-        let hwnd = None;
-        let media = Media::new(hwnd, repainter(&ctx));
 
         let host = plugins::Host::new(
             &settings.disabled_plugins,
@@ -222,8 +208,8 @@ impl App {
             tool_busy: None,
             setup_failed: false,
         };
-        let mut ui_state = UiState::new(&ctx);
-        if core.lib.albums.is_empty() && !core.lib.tracks.is_empty() {
+        let mut ui_state = UiState::new(&ctx, phone);
+        if !phone && core.lib.albums.is_empty() && !core.lib.tracks.is_empty() {
             ui_state.view = View::Songs;
         }
         host.set_tracks(&core.lib.tracks);
@@ -262,6 +248,7 @@ impl App {
             cjk_loaded: cjk,
             plugin_rev,
             settings_dirty: None,
+            plugin_timer: None,
             ctx,
             dl_tx,
             dl_rx,
@@ -276,6 +263,87 @@ impl App {
         app.refresh_tools();
         app.start_import(from_args, false, true);
         app
+    }
+
+    /// Everything that happens between frames: playback moving on, media keys,
+    /// finished background work, plugins. On Android this also runs with the
+    /// screen off, when nothing is drawn.
+    pub fn logic(&mut self) {
+        self.core.status = self.engine.status();
+        if self.core.status.error != self.last_error {
+            if let Some(e) = &self.core.status.error {
+                self.ui.toast(tf("player.error", &[("error", e)]));
+            }
+            self.last_error = self.core.status.error.clone();
+        }
+        if self.core.status.ended != self.last_ended {
+            self.last_ended = self.core.status.ended;
+            self.next(true);
+        }
+        self.tick();
+        self.handle_media_events();
+        self.poll_import();
+        self.poll_lookups();
+        self.poll_workers();
+        self.poll_downloads();
+        self.plugin_timer = self.apply_plugin_actions();
+        self.sync_media();
+        self.save_settings_if_due();
+    }
+
+    /// Draws the interface and carries out what the user asked for.
+    pub fn draw(&mut self, ctx: &egui::Context) {
+        let mut cmds = Vec::new();
+        self.handle_input(&mut cmds);
+        ui::draw(ctx, &self.core, &mut self.ui, &mut cmds);
+        for c in cmds {
+            self.apply(c);
+        }
+        self.sync_media();
+    }
+
+    /// Asks to run again when something will need it.
+    pub fn schedule(&self, minimised: bool, focused: bool) {
+        let ctx = &self.ctx;
+        if self.settings_dirty.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(1100));
+        }
+        if self.core.status.state == State::Playing {
+            let every = if minimised {
+                5_000
+            } else if focused {
+                250
+            } else {
+                1_000
+            };
+            ctx.request_repaint_after(Duration::from_millis(every));
+        }
+        if let Some(t) = self.plugin_timer {
+            ctx.request_repaint_after(t);
+        }
+        if self.import.is_some() || self.core.lookups_pending > 0 || !self.core.analysing.is_empty()
+        {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+    }
+
+    fn save_settings_if_due(&mut self) {
+        if self
+            .settings_dirty
+            .is_some_and(|at| at.elapsed() > Duration::from_secs(1))
+        {
+            self.core.settings.save();
+            self.settings_dirty = None;
+        }
+    }
+
+    /// Books the current song and writes what was held back.
+    pub fn shutdown(&mut self) {
+        self.finish_current(false);
+        self.engine.stop();
+        self.core.status.state = State::Stopped;
+        self.flush_deferred_writes();
+        self.core.settings.save();
     }
 
     // --- playback -------------------------------------------------------
@@ -868,32 +936,21 @@ impl App {
         }
     }
 
-    fn pick(&self, kind: &'static str, ids: Vec<i64>) {
+    fn pick(&mut self, kind: &'static str, ids: Vec<i64>) {
+        // Pictures come from the system's own picker; for everything else a
+        // phone's picker hands out copies instead of real files.
+        if let Some(phone) = &mut self.ui.phone {
+            if matches!(kind, "files" | "folder" | "dlfolder" | "ytdlp") {
+                phone.browse(kind, self.core.settings.last_import_dir.as_deref());
+                return;
+            }
+        }
         let tx = self.picker_tx.clone();
         let start = self.core.settings.last_import_dir.clone();
         let rp = repainter(&self.ctx);
         std::thread::spawn(move || {
-            let mut dlg = rfd::FileDialog::new();
-            if let Some(dir) = &start {
-                dlg = dlg.set_directory(dir);
-            }
-            let picked = match kind {
-                "files" => dlg
-                    .add_filter(t("import.filter_audio"), crate::metadata::AUDIO_EXTENSIONS)
-                    .pick_files()
-                    .map(Picked::Import),
-                "folder" => dlg.pick_folder().map(|f| Picked::Import(vec![f])),
-                "dlfolder" => dlg.pick_folder().map(Picked::DownloadFolder),
-                "ytdlp" => dlg.pick_file().map(Picked::YtDlp),
-                "dlcover" => dlg
-                    .add_filter(t("import.filter_images"), &["jpg", "jpeg", "png", "webp"])
-                    .pick_file()
-                    .map(Picked::DownloadCover),
-                _ => dlg
-                    .add_filter(t("import.filter_images"), &["jpg", "jpeg", "png", "webp"])
-                    .pick_file()
-                    .map(|f| Picked::Cover(ids, f)),
-            };
+            let picked =
+                platform::pick(kind, start.as_deref()).and_then(|p| picked(kind, p, ids));
             if let Some(p) = picked {
                 let _ = tx.send(p);
                 rp();
@@ -1138,6 +1195,16 @@ impl App {
                     self.ui.selected.clear();
                 }
             }
+            Cmd::Picked(kind, paths) => {
+                if let Some(p) = picked(kind, paths, Vec::new()) {
+                    let _ = self.picker_tx.send(p);
+                    self.ctx.request_repaint();
+                }
+            }
+            Cmd::Restart => {
+                self.shutdown();
+                platform::restart();
+            }
             Cmd::ImportFiles => self.pick("files", Vec::new()),
             Cmd::ImportFolder => self.pick("folder", Vec::new()),
             Cmd::PickCover(ids) => self.pick("cover", ids),
@@ -1267,8 +1334,16 @@ impl App {
             Cmd::DeletePlaylist(id) => {
                 let _ = self.core.lib.db.delete_playlist(id);
                 self.core.lib.reload_playlists();
+                self.ui.history.retain(|v| *v != View::Playlist(id));
                 if self.ui.view == View::Playlist(id) {
-                    self.ui.view = View::Albums;
+                    self.ui.view = if self.ui.phone.is_some() {
+                        self.ui
+                            .history
+                            .pop()
+                            .unwrap_or(View::Phone(crate::mobile::Page::Playlists))
+                    } else {
+                        View::Albums
+                    };
                 }
             }
             Cmd::AddToPlaylist { playlist, ids } => {
@@ -1757,9 +1832,7 @@ impl App {
             self.core.lib.rebuild();
         }
         if old.theme != s.theme || old.accent != s.accent {
-            let p = crate::theme::palette_for(&s.theme, &s.accent);
-            crate::theme::apply(&self.ctx, &p);
-            ui::set_palette(&self.ctx, p);
+            apply_theme(&self.ctx, s, self.ui.phone.is_some());
         }
         if old.cjk_font != s.cjk_font || old.font != s.font {
             let want = match s.cjk_font {
@@ -1787,6 +1860,18 @@ impl App {
     }
 }
 
+fn apply_theme(ctx: &egui::Context, s: &Settings, phone: bool) {
+    let mut p = crate::theme::palette_for(&s.theme, &s.accent);
+    if phone {
+        p = p.for_phone();
+    }
+    crate::theme::apply(ctx, &p);
+    if phone {
+        crate::theme::touch_sizes(ctx);
+    }
+    ui::set_palette(ctx, p);
+}
+
 fn needs_lookup(t: &crate::library::Track) -> bool {
     t.lookup == LookupState::NotTried
         && (t.album.is_empty()
@@ -1797,140 +1882,4 @@ fn needs_lookup(t: &crate::library::Track) -> bool {
                 t.origins.get("title").map(|s| s.as_str()),
                 Some(origin::FILENAME)
             ))
-}
-
-/// Opens a web page in the default browser.
-fn open_url(url: &str) {
-    let url = url.trim();
-    let url = if url.contains("://") {
-        url.to_string()
-    } else {
-        format!("https://{url}")
-    };
-    // Explorer mishandles some web links (those with `&`, for one), so go
-    // through the URL handler Windows itself uses for links.
-    #[cfg(windows)]
-    let r = std::process::Command::new("rundll32")
-        .args(["url.dll,FileProtocolHandler", &url])
-        .spawn();
-    #[cfg(target_os = "linux")]
-    let r = std::process::Command::new("xdg-open").arg(&url).spawn();
-    #[cfg(not(any(windows, target_os = "linux")))]
-    let r = std::process::Command::new("open").arg(&url).spawn();
-    if let Err(e) = r {
-        log::warn!("Could not open {url}: {e}");
-    }
-}
-
-fn show_in_folder(path: &std::path::Path) {
-    if !path.exists() {
-        // The file was moved or deleted; open the folder it was in, if any.
-        if let Some(dir) = path.parent().filter(|d| d.is_dir()) {
-            open_external(&dir.to_string_lossy());
-        }
-        return;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // Explorer's /select needs backslashes; with forward slashes it
-        // silently opens Documents instead.
-        let shown = path.display().to_string().replace('/', "\\");
-        let _ = std::process::Command::new("explorer")
-            .raw_arg(format!("/select,\"{shown}\""))
-            .spawn();
-    }
-    #[cfg(not(windows))]
-    {
-        // Ask the file manager to highlight the file; fall back to opening the folder.
-        let uri = format!("file://{}", path.display());
-        let ok = std::process::Command::new("dbus-send")
-            .args([
-                "--session",
-                "--dest=org.freedesktop.FileManager1",
-                "--type=method_call",
-                "/org/freedesktop/FileManager1",
-                "org.freedesktop.FileManager1.ShowItems",
-                &format!("array:string:{uri}"),
-                "string:",
-            ])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !ok {
-            if let Some(dir) = path.parent() {
-                open_external(&dir.to_string_lossy());
-            }
-        }
-    }
-}
-
-impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.core.status = self.engine.status();
-        if self.core.status.error != self.last_error {
-            if let Some(e) = &self.core.status.error {
-                self.ui.toast(tf("player.error", &[("error", e)]));
-            }
-            self.last_error = self.core.status.error.clone();
-        }
-        if self.core.status.ended != self.last_ended {
-            self.last_ended = self.core.status.ended;
-            self.next(true);
-        }
-        self.tick();
-        self.handle_media_events();
-        self.poll_import();
-        self.poll_lookups();
-        self.poll_workers();
-        self.poll_downloads();
-        let timer = self.apply_plugin_actions();
-
-        let mut cmds = Vec::new();
-        self.handle_input(&mut cmds);
-        ui::draw(ctx, &self.core, &mut self.ui, &mut cmds);
-        for c in cmds {
-            self.apply(c);
-        }
-        self.sync_media();
-
-        if let Some(at) = self.settings_dirty {
-            if at.elapsed() > Duration::from_secs(1) {
-                self.core.settings.save();
-                self.settings_dirty = None;
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(1100));
-            }
-        }
-
-        // Redraw only as often as needed: a few times a second while playing
-        // so the clock moves, rarely when minimised, never when idle.
-        let minimised = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
-        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
-        if self.core.status.state == State::Playing {
-            let every = if minimised {
-                5_000
-            } else if focused {
-                250
-            } else {
-                1_000
-            };
-            ctx.request_repaint_after(Duration::from_millis(every));
-        }
-        if let Some(t) = timer {
-            ctx.request_repaint_after(t);
-        }
-        if self.import.is_some() || self.core.lookups_pending > 0 || !self.core.analysing.is_empty()
-        {
-            ctx.request_repaint_after(Duration::from_millis(500));
-        }
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.finish_current(false);
-        self.engine.stop();
-        self.core.status.state = State::Stopped;
-        self.flush_deferred_writes();
-        self.core.settings.save();
-    }
 }

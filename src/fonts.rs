@@ -1,7 +1,7 @@
 //! Uses the operating system's own UI font so the app looks at home, and only
 //! loads a large CJK font when the library actually contains CJK text.
 
-use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
+use egui::{self, FontData, FontDefinitions, FontFamily};
 use std::path::PathBuf;
 use std::sync::Arc;
 

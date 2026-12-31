@@ -1,6 +1,6 @@
 //! Song details: everything known about one file.
 
-use eframe::egui::{self, RichText, Sense, Ui};
+use egui::{self, RichText, Sense, Ui};
 
 use super::icons::{self, Icon};
 use super::{
@@ -16,6 +16,10 @@ fn section(ui: &mut Ui, heading: &str, id: &str, rows: impl FnOnce(&mut Ui)) {
     ui.add_space(26.0);
     ui.label(strong(heading).size(palette(ui).heading_size - 2.0));
     ui.add_space(8.0);
+    if super::is_phone(ui.ctx()) {
+        ui.push_id(id, rows);
+        return;
+    }
     egui::Grid::new(id)
         .num_columns(2)
         .spacing([28.0, 9.0])
@@ -23,11 +27,36 @@ fn section(ui: &mut Ui, heading: &str, id: &str, rows: impl FnOnce(&mut Ui)) {
         .show(ui, rows);
 }
 
+/// One line of a section: the label, and what `value` draws next to it.
+fn line(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui)) {
+    if super::is_phone(ui.ctx()) {
+        // A grid cannot wrap long values to the width that is left.
+        ui.horizontal_top(|ui| {
+            let left = (ui.available_width() * 0.38).min(150.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(left, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(left);
+                    ui.add(egui::Label::new(muted(ui, label)).wrap());
+                },
+            );
+            ui.add_space(6.0);
+            ui.vertical(value);
+        });
+        ui.add_space(3.0);
+    } else {
+        ui.label(muted(ui, label));
+        value(ui);
+        ui.end_row();
+    }
+}
+
 fn row(ui: &mut Ui, label: &str, value: impl Into<RichText>) {
-    ui.label(muted(ui, label));
     let v: RichText = value.into();
-    ui.add(egui::Label::new(v).wrap());
-    ui.end_row();
+    line(ui, label, |ui| {
+        ui.add(egui::Label::new(v).wrap());
+    });
 }
 
 /// A measured value. Same font as the other values: a code font among
@@ -156,7 +185,22 @@ fn body(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>, tr: &Tra
         });
     });
 
-    // Quality
+    facts(ui, core, out, tr);
+}
+
+/// A link that wraps on a phone, where long ones would run off the screen.
+fn link(ui: &mut Ui, text: &str) -> bool {
+    if !super::is_phone(ui.ctx()) {
+        return ui.link(text).clicked();
+    }
+    let text = RichText::new(text).color(palette(ui).accent);
+    ui.add(egui::Label::new(text).wrap().sense(Sense::click()))
+        .clicked()
+}
+
+/// Everything below the title: quality, audio, source, file, listening.
+pub(crate) fn facts(ui: &mut Ui, core: &Core, out: &mut Vec<Cmd>, tr: &Track) {
+    let pal = palette(ui);
     let tier = quality::tier(tr);
     ui.add_space(26.0);
     ui.label(strong(t("info.quality")).size(pal.heading_size - 2.0));
@@ -168,7 +212,7 @@ fn body(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>, tr: &Tra
             pal.text
         },
     ));
-    ui.label(muted(ui, tier.about()));
+    ui.add(egui::Label::new(muted(ui, tier.about())).wrap());
     let flags = quality::flags(tr);
     if !flags.is_empty() {
         ui.add_space(6.0);
@@ -277,22 +321,22 @@ fn body(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>, tr: &Tra
         };
         row(ui, &t("info.came_from"), kind);
         if !tr.source_url.is_empty() {
-            ui.label(muted(ui, t("info.link")));
-            if ui.link(&tr.source_url).clicked() {
-                out.push(Cmd::OpenUrl(tr.source_url.clone()));
-            }
-            ui.end_row();
+            line(ui, &t("info.link"), |ui| {
+                if link(ui, &tr.source_url) {
+                    out.push(Cmd::OpenUrl(tr.source_url.clone()));
+                }
+            });
         }
         if !tr.source_uploader.is_empty() {
             row(ui, &t("info.uploader"), tr.source_uploader.clone());
         }
         if !tr.musicbrainz_id.is_empty() {
-            ui.label(muted(ui, t("info.musicbrainz")));
             let url = format!("https://musicbrainz.org/recording/{}", tr.musicbrainz_id);
-            if ui.link(&tr.musicbrainz_id).clicked() {
-                out.push(Cmd::OpenUrl(url));
-            }
-            ui.end_row();
+            line(ui, &t("info.musicbrainz"), |ui| {
+                if link(ui, &tr.musicbrainz_id) {
+                    out.push(Cmd::OpenUrl(url));
+                }
+            });
         }
         let lookup = match tr.lookup {
             LookupState::NotTried => t("lookup.state.not_tried"),
@@ -319,14 +363,20 @@ fn body(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>, tr: &Tra
             if v.is_empty() {
                 continue;
             }
-            ui.label(muted(ui, label));
-            ui.horizontal(|ui| {
-                ui.add(egui::Label::new(&v).truncate());
-                if let Some(o) = tr.origins.get(f) {
-                    ui.label(muted(ui, origin_label(o)).text_style(egui::TextStyle::Small));
+            let from = tr.origins.get(f).map(|o| origin_label(o));
+            line(ui, &label, |ui| {
+                let cell = |ui: &mut Ui| {
+                    ui.add(egui::Label::new(&v).truncate());
+                    if let Some(o) = &from {
+                        ui.label(muted(ui, o).text_style(egui::TextStyle::Small));
+                    }
+                };
+                if super::is_phone(ui.ctx()) {
+                    cell(ui);
+                } else {
+                    ui.horizontal(cell);
                 }
             });
-            ui.end_row();
         }
         if let Some(o) = tr.origins.get("cover") {
             row(ui, &t("field.cover"), muted(ui, origin_label(o)));
@@ -341,13 +391,13 @@ fn body(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>, tr: &Tra
     });
 
     section(ui, &t("info.file"), "info-file", |ui| {
-        ui.label(muted(ui, t("info.location")));
-        ui.add(
-            egui::Label::new(tr.path.display().to_string())
-                .wrap()
-                .selectable(true),
-        );
-        ui.end_row();
+        line(ui, &t("info.location"), |ui| {
+            ui.add(
+                egui::Label::new(tr.path.display().to_string())
+                    .wrap()
+                    .selectable(true),
+            );
+        });
         row(ui, &t("info.size"), mono(fmt_size(tr.file_size)));
         if tr.modified > 0 {
             row(ui, &t("info.modified"), fmt_date(tr.modified));
@@ -361,15 +411,20 @@ fn body(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>, tr: &Tra
                 tr.tag_formats.clone()
             },
         );
-        ui.label(muted(ui, t("info.added")));
         let note = match tr.origins.get("added_at").map(String::as_str) {
             Some(crate::library::track::origin::TAGS) => t("info.added_tag"),
             Some("file") => t("info.added_created"),
             _ => t("info.added_import"),
         };
-        ui.add(egui::Label::new(fmt_date(tr.added_at)).wrap())
-            .on_hover_text(note);
-        ui.end_row();
+        line(ui, &t("info.added"), |ui| {
+            let r = ui.add(egui::Label::new(fmt_date(tr.added_at)).wrap());
+            if super::is_phone(ui.ctx()) {
+                // Nothing to hover with on a phone.
+                ui.add(egui::Label::new(muted(ui, note).text_style(egui::TextStyle::Small)).wrap());
+            } else {
+                r.on_hover_text(note);
+            }
+        });
     });
 
     section(ui, &t("info.listening"), "info-listening", |ui| {

@@ -126,8 +126,7 @@ impl Settings {
 
     pub fn download_folder(&self) -> PathBuf {
         self.download_folder.clone().unwrap_or_else(|| {
-            directories::UserDirs::new()
-                .and_then(|u| u.audio_dir().map(|p| p.to_path_buf()))
+            crate::platform::music_dir()
                 .unwrap_or_else(|| crate::paths::data_dir().join("downloads"))
                 .join("Tetplayer")
         })

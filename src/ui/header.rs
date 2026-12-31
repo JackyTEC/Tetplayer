@@ -1,7 +1,7 @@
 //! The player strip across the top: transport buttons, now-playing panel with
 //! seek bar, volume.
 
-use eframe::egui::{self, pos2, vec2, CornerRadius, Rect, Sense, Ui, UiBuilder};
+use egui::{self, pos2, vec2, CornerRadius, Rect, Sense, Ui, UiBuilder};
 use std::time::Duration;
 
 use super::icons::{self, Icon};

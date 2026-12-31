@@ -3,7 +3,7 @@
 //! A theme file only needs the keys it wants to change; anything left out
 //! comes from the built-in dark theme.
 
-use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle};
+use egui::{self, Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle};
 use serde::Deserialize;
 
 const EMBEDDED_DARK: &str = include_str!("../themes/dark.toml");
@@ -88,6 +88,38 @@ impl Default for Palette {
     fn default() -> Self {
         Theme::default().palette()
     }
+}
+
+impl Palette {
+    /// Text on a phone is read from closer by but touched, not clicked, and
+    /// the largest title would fill the screen.
+    pub fn for_phone(mut self) -> Self {
+        self.body_size += 2.0;
+        self.small_size += 1.0;
+        self.heading_size = (self.heading_size - 1.0).max(18.0);
+        self.title_size = (self.title_size - 4.0).max(22.0);
+        self
+    }
+}
+
+/// Room for fingers, on top of what [`apply`] sets.
+pub fn touch_sizes(ctx: &egui::Context) {
+    ctx.style_mut(|s| {
+        s.spacing.interact_size.y = 44.0;
+        s.spacing.button_padding = egui::vec2(14.0, 10.0);
+        s.spacing.icon_width = 22.0;
+        s.spacing.icon_width_inner = 14.0;
+        s.spacing.icon_spacing = 10.0;
+        s.spacing.slider_width = 200.0;
+        s.spacing.scroll = egui::style::ScrollStyle::floating();
+        s.spacing.scroll.floating_allocated_width = 0.0;
+        s.interaction.interact_radius = 8.0;
+    });
+    ctx.options_mut(|o| {
+        o.input_options.max_click_dist = 10.0;
+        // Holding longer than this selects a song or opens its menu.
+        o.input_options.max_click_duration = 0.45;
+    });
 }
 
 pub fn parse_color(s: &str) -> Option<Color32> {

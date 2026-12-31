@@ -1,4 +1,4 @@
-use eframe::egui::{self, vec2, CornerRadius, Sense, Ui};
+use egui::{self, vec2, CornerRadius, Sense, Ui};
 
 use super::icons::{self, Icon};
 use super::{dialogs, palette, Cmd, Dialog, UiState, View};
