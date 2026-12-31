@@ -68,6 +68,7 @@ toolchain() {
     b=$work/$abi
     prefix=$b/prefix
     programs=$out/jniLibs/$abi
+    [ "$abi" = host ] && programs=$b/bin
     mkdir -p "$b" "$programs"
     cmake_flags=(-G Ninja -DCMAKE_BUILD_TYPE=Release)
     ldflags=

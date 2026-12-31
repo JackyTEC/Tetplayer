@@ -12,6 +12,8 @@ pub use desktop::Media;
 pub use crate::android::media::Media;
 
 #[derive(Debug, Clone)]
+// Android's controls have no volume, window or quit button.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub enum Event {
     Play,
     Pause,

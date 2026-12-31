@@ -262,6 +262,7 @@ impl Iterator for Buffered {
 
 impl Buffered {
     /// Samples left before the format may change. Zero only at the end.
+    #[cfg(not(target_os = "android"))]
     pub fn samples_left(&self) -> usize {
         self.buf.len().saturating_sub(self.pos)
     }

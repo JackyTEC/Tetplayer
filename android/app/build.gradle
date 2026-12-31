@@ -58,7 +58,6 @@ android {
             useLegacyPackaging true
             // Already stripped, and not all of them are really libraries.
             keepDebugSymbols += ['**/*.so']
-            excludes += ['host/**']
         }
     }
 

@@ -90,8 +90,9 @@ public final class Files extends ContentProvider {
             } else {
                 try (Cursor q =
                         c.getContentResolver().query(u, new String[] {"_data"}, null, null, null)) {
-                    if (q != null && q.moveToFirst() && q.getColumnIndex("_data") >= 0) {
-                        path = q.getString(q.getColumnIndex("_data"));
+                    int column = q == null ? -1 : q.getColumnIndex("_data");
+                    if (column >= 0 && q.moveToFirst()) {
+                        path = q.getString(column);
                     }
                 }
             }
