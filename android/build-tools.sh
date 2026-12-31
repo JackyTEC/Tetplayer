@@ -143,9 +143,8 @@ build_ffmpeg() {
     echo "$ffmpeg" >"$b/ffmpeg/VERSION" # Else it takes Tetplayer's from git.
     local cross=()
     if [ "$abi" != host ]; then
-        cross=(--enable-cross-compile --target-os=android --arch="$arch" --sysroot=
+        cross=(--enable-cross-compile --target-os=android --arch="$arch"
             --cc="$CC" --cxx="$CXX" --ar="$AR" --nm="$NM" --ranlib="$RANLIB" --strip="$STRIP")
-        unset 'cross[4]' # The compiler knows where its own files are.
     fi
     # The assembly for Intel processors is not position independent.
     [ "$abi" = x86_64 ] && cross+=(--disable-x86asm --disable-inline-asm)
@@ -168,20 +167,25 @@ build_ffmpeg() {
     install_program "$b/ffmpeg/ffprobe" ffprobe
 }
 
+# Python's own library, the same for every processor.
+build_stdlib() {
+    local assets=$out/assets
+    [ -d "$assets/python" ] && return
+    get python-stdlib.zip "$python_stdlib_sum" \
+        "$mirror/$chaquopy-stdlib-pyc.zip" "$central/$chaquopy-stdlib-pyc.zip"
+    rm -rf "$work/stdlib"
+    mkdir -p "$work/stdlib"
+    unzip -q "$work/get/python-stdlib.zip" -d "$work/stdlib"
+    # Never needed to run yt-dlp.
+    (cd "$work/stdlib" && rm -rf idlelib tkinter turtledemo test ensurepip lib2to3 \
+        pydoc_data _pyrepl turtle.pyc venv)
+    mkdir -p "$assets/python/lib"
+    mv "$work/stdlib" "$assets/python/lib/python3.14"
+}
+
 build_python() {
     [ "$abi" = host ] && return
-    local assets=$out/assets native=$out/assets/python-$abi/lib/python3.14/lib-dynload sum
-    if [ ! -d "$assets/python" ]; then
-        get python-stdlib.zip "$python_stdlib_sum" \
-            "$mirror/$chaquopy-stdlib-pyc.zip" "$central/$chaquopy-stdlib-pyc.zip"
-        rm -rf "$work/stdlib"
-        mkdir -p "$work/stdlib" "$assets/python/lib"
-        unzip -q "$work/get/python-stdlib.zip" -d "$work/stdlib"
-        # Never needed to run yt-dlp.
-        (cd "$work/stdlib" && rm -rf idlelib tkinter turtledemo test ensurepip lib2to3 \
-            pydoc_data _pyrepl turtle.pyc venv)
-        mv "$work/stdlib" "$assets/python/lib/python3.14"
-    fi
+    local native=$out/assets/python-$abi/lib/python3.14/lib-dynload sum
     [ -f "$programs/libpython3.so" ] && return
     case $abi in
         arm64-v8a) sum=$python_arm64_sum ;;
@@ -206,6 +210,7 @@ python_x86_64_sum=1708385fd325d69efd95b97c2c0006840d2f6a756426e6c20b0dd6fa1bdcfe
 
 [ $# -gt 0 ] || set -- arm64-v8a x86_64
 sources
+[ "$*" = host ] || build_stdlib
 for a in "$@"; do
     toolchain "$a"
     # One after the other, but each on every core.
