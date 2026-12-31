@@ -1,7 +1,7 @@
 //! Uses the operating system's own UI font so the app looks at home, and only
 //! loads a large CJK font when the library actually contains CJK text.
 
-use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
+use egui::{self, FontData, FontDefinitions, FontFamily};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -74,6 +74,42 @@ const CHOICES: &[&str] = &[
     "Source Sans 3",
     "Ubuntu",
 ];
+
+/// Fonts most Android phones have: (family, regular, bold). Makers add their
+/// own, but under names nobody can know.
+#[cfg(target_os = "android")]
+const CHOICES: &[(&str, &str, &str)] = &[
+    ("Roboto", "Roboto-Regular.ttf", "Roboto-Medium.ttf"),
+    (
+        "Google Sans",
+        "GoogleSans-Regular.ttf",
+        "GoogleSans-Medium.ttf",
+    ),
+    (
+        "Source Sans",
+        "SourceSansPro-Regular.ttf",
+        "SourceSansPro-SemiBold.ttf",
+    ),
+    ("Carrois Gothic", "CarroisGothicSC-Regular.ttf", ""),
+    ("Noto Serif", "NotoSerif-Regular.ttf", "NotoSerif-Bold.ttf"),
+    ("Droid Sans Mono", "DroidSansMono.ttf", ""),
+    ("Cutive Mono", "CutiveMono.ttf", ""),
+    ("Coming Soon", "ComingSoon.ttf", ""),
+    (
+        "Dancing Script",
+        "DancingScript-Regular.ttf",
+        "DancingScript-Bold.ttf",
+    ),
+];
+
+#[cfg(target_os = "android")]
+fn android_font(file: &str) -> Option<Found> {
+    ["/system/fonts", "/product/fonts"]
+        .iter()
+        .map(|d| PathBuf::from(d).join(file))
+        .find(|p| p.is_file())
+        .map(|path| Found { path, index: 0 })
+}
 
 /// Windows keeps fonts in the system folder, and fonts installed for one
 /// user in their own folder.
@@ -150,7 +186,15 @@ pub fn available() -> &'static [String] {
                 .map(|name| name.to_string())
                 .collect()
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(target_os = "android")]
+        {
+            CHOICES
+                .iter()
+                .filter(|(_, regular, _)| android_font(regular).is_some())
+                .map(|(name, _, _)| name.to_string())
+                .collect()
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
         {
             Vec::new()
         }
@@ -170,7 +214,12 @@ fn chosen(family: &str) -> Option<(Found, Option<Found>)> {
         let bold = fc_family(family, "SemiBold").or_else(|| fc_family(family, "Bold"));
         Some((regular, bold))
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "android")]
+    {
+        let (_, regular, bold) = CHOICES.iter().find(|(n, _, _)| *n == family)?;
+        Some((android_font(regular)?, android_font(bold)))
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
     {
         let _ = family;
         None
@@ -193,7 +242,15 @@ fn regular() -> Option<Found> {
             ])
         })
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "android")]
+    {
+        first_existing(&[
+            ("/system/fonts/Roboto-Regular.ttf", 0),
+            ("/system/fonts/RobotoStatic-Regular.ttf", 0),
+            ("/system/fonts/DroidSans.ttf", 0),
+        ])
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
     {
         None
     }
@@ -216,7 +273,20 @@ fn strong() -> Option<Found> {
             })
             .or_else(|| fc_match("sans-serif:style=Bold"))
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "android")]
+    {
+        // Newer phones only have Roboto as one file with every weight in it,
+        // which egui cannot choose from, so Tetplayer brings this one.
+        first_existing(&[
+            ("/system/fonts/Roboto-Medium.ttf", 0),
+            ("/system/fonts/Roboto-Bold.ttf", 0),
+        ])
+        .or_else(|| {
+            let path = crate::paths::data_dir().join("bundled/fonts/Roboto-SemiBold.ttf");
+            path.is_file().then_some(Found { path, index: 0 })
+        })
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
     {
         None
     }
@@ -252,7 +322,17 @@ fn cjk() -> Option<Found> {
                 ])
             })
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "android")]
+    {
+        // Every script in one file; 2 is simplified Chinese, as on Linux.
+        first_existing(&[
+            ("/system/fonts/NotoSansCJK-Regular.ttc", 2),
+            ("/system/fonts/NotoSansSC-Regular.otf", 0),
+            ("/system/fonts/NotoSansHans-Regular.otf", 0),
+            ("/system/fonts/DroidSansFallback.ttf", 0),
+        ])
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
     {
         None
     }

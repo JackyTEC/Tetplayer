@@ -2,7 +2,7 @@
 //! found, choose which ones go into the file, pick and frame the cover,
 //! download.
 
-use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, Rect, RichText, Sense, Stroke};
+use egui::{self, pos2, vec2, Color32, CornerRadius, Rect, RichText, Sense, Stroke};
 
 use super::{muted, palette, primary_button, secondary_button, strong, Cmd};
 use crate::app::Core;
@@ -26,13 +26,13 @@ pub enum CoverMode {
 }
 
 pub struct Picture {
-    bytes: Vec<u8>,
-    size: [u32; 2],
-    tex: egui::TextureHandle,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) size: [u32; 2],
+    pub(crate) tex: egui::TextureHandle,
 }
 
 #[derive(Clone, Copy)]
-enum Drag {
+pub(crate) enum Drag {
     Move,
     /// Which corner is held: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right.
     Corner(u8),
@@ -49,18 +49,18 @@ pub struct Choice {
 pub struct DownloadForm {
     pub url: String,
     pub focus: bool,
-    built_for: String,
-    choices: Vec<Choice>,
-    keep_source: bool,
-    cover: CoverMode,
-    picture: Option<Picture>,
+    pub(crate) built_for: String,
+    pub(crate) choices: Vec<Choice>,
+    pub(crate) keep_source: bool,
+    pub(crate) cover: CoverMode,
+    pub(crate) picture: Option<Picture>,
     /// Crop square in image pixels: (x, y, side).
-    crop: (f32, f32, f32),
-    drag: Option<(Drag, (f32, f32, f32))>,
+    pub(crate) crop: (f32, f32, f32),
+    pub(crate) drag: Option<(Drag, (f32, f32, f32))>,
     /// Set while the adjust window is open: the crop to go back to on Cancel.
-    adjusting: Option<(f32, f32, f32)>,
-    format: Option<Format>,
-    lookup_after: bool,
+    pub(crate) adjusting: Option<(f32, f32, f32)>,
+    pub(crate) format: Option<Format>,
+    pub(crate) lookup_after: bool,
 }
 
 impl DownloadForm {
@@ -114,13 +114,37 @@ impl DownloadForm {
         true
     }
 
+    /// The largest square in the middle of the picture.
+    pub(crate) fn reset_crop(&mut self) {
+        if let Some(p) = &self.picture {
+            let (w, h) = (p.size[0], p.size[1]);
+            let side = w.min(h);
+            self.crop = (
+                ((w - side) / 2) as f32,
+                ((h - side) / 2) as f32,
+                side as f32,
+            );
+        }
+    }
+
+    /// Goes back to the square from before adjusting. False if the adjust
+    /// window was not open.
+    pub(crate) fn cancel_adjusting(&mut self) -> bool {
+        let Some(before) = self.adjusting.take() else {
+            return false;
+        };
+        self.crop = before;
+        self.drag = None;
+        true
+    }
+
     /// True while the adjust window is open, so Escape closes only that.
     pub fn adjusting(&self) -> bool {
         self.adjusting.is_some()
     }
 
     /// Suggests values for every field from what yt-dlp returned.
-    fn build(&mut self, ctx: &egui::Context, info: &VideoInfo) {
+    pub(crate) fn build(&mut self, ctx: &egui::Context, info: &VideoInfo) {
         self.built_for = info.url.clone();
         let channel = info
             .channel
@@ -247,7 +271,17 @@ impl DownloadForm {
         }
     }
 
-    fn request(&self, core: &Core, info: &VideoInfo, format: Format) -> Request {
+    /// The chosen format, or M4A if that one needs ffmpeg and there is none.
+    pub(crate) fn usable_format(&self, core: &Core) -> Format {
+        let preferred = self.format.unwrap_or(core.settings.download_format);
+        if preferred.needs_ffmpeg() && core.tools.ffmpeg.is_none() {
+            Format::M4a
+        } else {
+            preferred
+        }
+    }
+
+    pub(crate) fn request(&self, core: &Core, info: &VideoInfo, format: Format) -> Request {
         let mut track = Track::default();
         for c in self.choices.iter().filter(|c| c.on) {
             track.set_field(c.field, &c.value);
@@ -315,9 +349,10 @@ fn segmented<T: PartialEq + Copy>(
 }
 
 /// Shows the picture with a square you can move and resize.
-fn crop_editor(ui: &mut egui::Ui, f: &mut DownloadForm, size: f32) {
+/// `size` is the space it takes and `handle` the size of the corners.
+pub(crate) fn crop_editor(ui: &mut egui::Ui, f: &mut DownloadForm, size: egui::Vec2, handle: f32) {
     let pal = palette(ui);
-    let (area, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click_and_drag());
+    let (area, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     ui.painter()
         .rect_filled(area, CornerRadius::same(pal.radius), pal.surface);
     let Some(p) = &f.picture else {
@@ -331,7 +366,7 @@ fn crop_editor(ui: &mut egui::Ui, f: &mut DownloadForm, size: f32) {
         return;
     };
     let (w, h) = (p.size[0] as f32, p.size[1] as f32);
-    let scale = (size / w).min(size / h);
+    let scale = (size.x / w).min(size.y / h);
     let img = Rect::from_center_size(area.center(), vec2(w * scale, h * scale));
     egui::Image::new((p.tex.id(), img.size())).paint_at(ui, img);
 
@@ -342,7 +377,6 @@ fn crop_editor(ui: &mut egui::Ui, f: &mut DownloadForm, size: f32) {
         )
     };
     let sq = to_screen(f.crop);
-    let handle = 11.0;
     let corners = [
         sq.left_top(),
         sq.right_top(),
@@ -483,7 +517,7 @@ fn crop_editor(ui: &mut egui::Ui, f: &mut DownloadForm, size: f32) {
 
 /// Shows the cover as it will be saved. Returns the response so a click can
 /// open the adjust window.
-fn cover_preview(ui: &mut egui::Ui, f: &DownloadForm) -> egui::Response {
+pub(crate) fn cover_preview(ui: &mut egui::Ui, f: &DownloadForm, size: f32) -> egui::Response {
     let pal = palette(ui);
     let clickable = f.cover == CoverMode::Crop && f.picture.is_some();
     let sense = if clickable {
@@ -491,7 +525,7 @@ fn cover_preview(ui: &mut egui::Ui, f: &DownloadForm) -> egui::Response {
     } else {
         Sense::hover()
     };
-    let (area, resp) = ui.allocate_exact_size(vec2(PREVIEW, PREVIEW), sense);
+    let (area, resp) = ui.allocate_exact_size(vec2(size, size), sense);
     let radius = CornerRadius::same(pal.radius);
     ui.painter().rect_filled(area, radius, pal.surface);
     let empty = |ui: &mut egui::Ui| {
@@ -511,7 +545,7 @@ fn cover_preview(ui: &mut egui::Ui, f: &DownloadForm) -> egui::Response {
     match f.cover {
         CoverMode::None => empty(ui),
         CoverMode::Whole => {
-            let scale = (PREVIEW / w).min(PREVIEW / h);
+            let scale = (size / w).min(size / h);
             let img = Rect::from_center_size(area.center(), vec2(w * scale, h * scale));
             egui::Image::new((p.tex.id(), img.size())).paint_at(ui, img);
         }
@@ -566,19 +600,11 @@ fn adjust_window(ctx: &egui::Context, f: &mut DownloadForm) {
             ui.add_space(2.0);
             ui.label(muted(ui, t("download.crop_hint")).text_style(egui::TextStyle::Small));
             ui.add_space(12.0);
-            crop_editor(ui, f, ADJUST);
+            crop_editor(ui, f, vec2(ADJUST, ADJUST), 11.0);
             ui.add_space(16.0);
             ui.horizontal(|ui| {
                 if secondary_button(ui, None, &t("download.adjust_reset")).clicked() {
-                    if let Some(p) = &f.picture {
-                        let (w, h) = (p.size[0], p.size[1]);
-                        let side = w.min(h);
-                        f.crop = (
-                            ((w - side) / 2) as f32,
-                            ((h - side) / 2) as f32,
-                            side as f32,
-                        );
-                    }
+                    f.reset_crop();
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if accent_button(ui, &t("download.adjust_done")).clicked() {
@@ -630,7 +656,7 @@ fn accent_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
 }
 
 /// Copies yt-dlp's full output from the failed run, for a bug report.
-fn log_button(ui: &mut egui::Ui) {
+pub(crate) fn log_button(ui: &mut egui::Ui) {
     let Ok(log) = std::fs::read_to_string(crate::ytdlp::log_path()) else {
         return;
     };
@@ -650,7 +676,7 @@ fn log_button(ui: &mut egui::Ui) {
 
 /// Button that downloads Deno, with a spinner while it runs. `small` for
 /// use inside a line of text.
-fn deno_button(ui: &mut egui::Ui, core: &Core, out: &mut Vec<Cmd>, small: bool) {
+pub(crate) fn deno_button(ui: &mut egui::Ui, core: &Core, out: &mut Vec<Cmd>, small: bool) {
     let busy = core.tool_busy.is_some();
     let label = if busy {
         t("download.installing_deno")
@@ -889,18 +915,8 @@ fn footer(ui: &mut egui::Ui, main: impl FnOnce(&mut egui::Ui), keep: &mut bool) 
     );
 }
 
-fn review(
-    ui: &mut egui::Ui,
-    core: &Core,
-    f: &mut DownloadForm,
-    info: &VideoInfo,
-    out: &mut Vec<Cmd>,
-    keep: &mut bool,
-) {
-    let has_ffmpeg = core.tools.ffmpeg.is_some();
-
-    // What was found
-    ui.add(egui::Label::new(strong(&info.title)).wrap());
+/// Channel, length and playlist of what was found.
+pub(crate) fn about_video(info: &VideoInfo) -> Vec<String> {
     let mut meta = Vec::new();
     if !info.channel.is_empty() {
         meta.push(info.channel.clone());
@@ -914,6 +930,22 @@ fn review(
             &[("name", &info.playlist_title)],
         ));
     }
+    meta
+}
+
+fn review(
+    ui: &mut egui::Ui,
+    core: &Core,
+    f: &mut DownloadForm,
+    info: &VideoInfo,
+    out: &mut Vec<Cmd>,
+    keep: &mut bool,
+) {
+    let has_ffmpeg = core.tools.ffmpeg.is_some();
+
+    // What was found
+    ui.add(egui::Label::new(strong(&info.title)).wrap());
+    let meta = about_video(info);
     if !meta.is_empty() {
         ui.label(muted(ui, meta.join("  ·  ")));
     }
@@ -924,7 +956,7 @@ fn review(
         ui.vertical(|ui| {
             ui.set_width(PREVIEW);
             section(ui, &t("download.cover"));
-            if cover_preview(ui, f).clicked() {
+            if cover_preview(ui, f, PREVIEW).clicked() {
                 f.adjusting = Some(f.crop);
             }
             ui.add_space(8.0);
@@ -1053,11 +1085,7 @@ fn review(
         ui.add_space(10.0);
     }
     let preferred = f.format.unwrap_or(core.settings.download_format);
-    let mut format = if preferred.needs_ffmpeg() && !has_ffmpeg {
-        Format::M4a
-    } else {
-        preferred
-    };
+    let mut format = f.usable_format(core);
     let need = t("download.needs_ffmpeg");
     egui::Grid::new("dl-options")
         .num_columns(2)

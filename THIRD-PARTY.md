@@ -8,7 +8,7 @@ contain code from these projects, each under its own licence:
 | [egui / eframe](https://github.com/emilk/egui) | Interface | MIT OR Apache-2.0 |
 | egui default fonts (Ubuntu, Hack, Noto Emoji, emoji-icon-font) | Fallback fonts | Ubuntu Font Licence, OFL-1.1, MIT |
 | [Symphonia](https://github.com/pdeljanov/Symphonia) | Audio decoding | MPL-2.0 |
-| [opus-decoder](https://crates.io/crates/opus-decoder) | Opus decoding | MIT OR Apache-2.0 |
+| [unsafe-libopus](https://github.com/DCNick3/unsafe-libopus), translated from [libopus](https://opus-codec.org) | Opus decoding | BSD-3-Clause |
 | [rodio](https://github.com/RustAudio/rodio) and [cpal](https://github.com/RustAudio/cpal) | Audio output | MIT OR Apache-2.0, Apache-2.0 |
 | [Lofty](https://github.com/Serial-ATA/lofty-rs) | Reading and writing tags | MIT OR Apache-2.0 |
 | [souvlaki](https://github.com/Sinono3/souvlaki) | Media keys, SMTC, MPRIS | MIT |
@@ -30,7 +30,28 @@ released under MPL-2.0; the rest of Tetplayer is unaffected.
 **Not included:** [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense),
 [ffmpeg](https://ffmpeg.org) (LGPL/GPL) and [Deno](https://deno.com) (MIT)
 are separate programs. Tetplayer runs them if they are installed, or
-downloads them when you ask it to. They are never built into Tetplayer.
+downloads them when you ask it to. They are never built into the desktop
+versions of Tetplayer.
+
+## In the Android package
+
+The Android package also contains these. ffmpeg, ffprobe, Python and QuickJS
+are separate programs that Tetplayer starts; `android/build-tools.sh` has the
+exact versions, sources and build options.
+
+| Project | Used for | Licence |
+|---|---|---|
+| [FFmpeg](https://ffmpeg.org) | Converting downloads | LGPL-2.1-or-later (built without GPL parts) |
+| [LAME](https://lame.sourceforge.io) | MP3 encoding in FFmpeg | LGPL-2.0-or-later |
+| [Opus](https://opus-codec.org) | Opus encoding in FFmpeg | BSD-3-Clause |
+| [CPython](https://www.python.org), built by [Chaquopy](https://chaquo.com/chaquopy/) | Running yt-dlp | PSF-2.0, MIT |
+| [OpenSSL](https://www.openssl.org), [SQLite](https://sqlite.org), libffi, bzip2, xz | Parts of Python | Apache-2.0, public domain, MIT, bzip2, 0BSD |
+| [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | JavaScript for yt-dlp | MIT |
+| [Roboto](https://github.com/googlefonts/roboto-3-classic) | Bold text | OFL-1.1 |
+| [ndk](https://github.com/rust-mobile/ndk), [jni](https://github.com/jni-rs/jni-rs), [khronos-egl](https://github.com/timothee-haudebourg/khronos-egl) | Android, OpenGL | MIT OR Apache-2.0 |
+
+FFmpeg and LAME are used unmodified. The build script downloads their source
+from the projects themselves, so you can rebuild or replace them.
 
 ## Full licence texts for a release
 

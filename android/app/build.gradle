@@ -1,0 +1,88 @@
+// Packs the app. Everything it does is in the Rust library, which
+// ../build.sh builds into rust/ before this runs; see docs/ANDROID.md.
+plugins {
+    id 'com.android.application'
+}
+
+// One version for all systems, from Cargo.toml.
+def version = (file('../../Cargo.toml').text =~ /(?m)^version = "(\d+)\.(\d+)\.(\d+)"/)[0]
+
+android {
+    namespace 'io.github.jackytec.tetplayer'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.jackytec.tetplayer'
+        minSdk 26
+        targetSdk 35
+        versionCode((version[1] as int) * 10000 + (version[2] as int) * 100 + (version[3] as int))
+        versionName "${version[1]}.${version[2]}.${version[3]}"
+        ndk {
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+    }
+
+    // Android only installs an update signed with the same key as before.
+    // Anyone building this gets the key in this folder, which is no secret
+    // and only for trying things out; releases use their own.
+    signingConfigs {
+        shared {
+            def own = System.getenv('TETPLAYER_KEYSTORE')
+            storeFile file(own ?: 'development.keystore')
+            storePassword own ? System.getenv('TETPLAYER_KEYSTORE_PASSWORD') : 'tetplayer'
+            keyAlias own ? System.getenv('TETPLAYER_KEY_ALIAS') : 'development'
+            keyPassword own ? System.getenv('TETPLAYER_KEYSTORE_PASSWORD') : 'tetplayer'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.shared
+        }
+        debug {
+            signingConfig signingConfigs.shared
+        }
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs = ['rust', 'tools/jniLibs']
+            assets.srcDirs = ['tools/assets', "$buildDir/bundled"]
+        }
+    }
+
+    packagingOptions {
+        jniLibs {
+            // ffmpeg and Python are programs, so they have to exist as files.
+            useLegacyPackaging true
+            // Already stripped, and not all of them are really libraries.
+            keepDebugSymbols += ['**/*.so']
+        }
+    }
+
+    androidResources {
+        // Python's folder has files Android would leave out otherwise.
+        ignoreAssetsPattern '!.git:!*~'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    lint {
+        abortOnError true
+        checkReleaseBuilds false
+    }
+}
+
+// Languages, themes and plugins, the same files the desktop version ships.
+def bundle = tasks.register('bundleResources', Sync) {
+    into "$buildDir/bundled/bundled"
+    ['locales', 'themes', 'plugins'].each { name ->
+        from("../../$name") { into name }
+    }
+    from('fonts') { into 'fonts' }
+}
+tasks.named('preBuild') { dependsOn bundle }

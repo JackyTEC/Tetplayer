@@ -1,4 +1,4 @@
-use eframe::egui::{self, vec2, CornerRadius, Sense, Ui};
+use egui::{self, vec2, CornerRadius, Sense, Ui};
 
 use super::icons::{self, Icon};
 use super::{fmt_time, muted, palette, secondary_button, strong, title, Cmd, UiState, View};

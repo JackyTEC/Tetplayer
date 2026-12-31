@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same shape as the desktop icon: the triangle's centre of mass is on
+     the centre of the disc. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#141415" android:pathData="M45.4,39.6v28.8l25.9,-14.4z" />
+</vector>

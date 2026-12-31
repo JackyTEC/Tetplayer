@@ -260,25 +260,22 @@ impl Iterator for Buffered {
     }
 }
 
-impl rodio::Source for Buffered {
-    fn current_frame_len(&self) -> Option<usize> {
-        Some(self.buf.len().saturating_sub(self.pos))
+impl Buffered {
+    /// Samples left before the format may change. Zero only at the end.
+    #[cfg(not(target_os = "android"))]
+    pub fn samples_left(&self) -> usize {
+        self.buf.len().saturating_sub(self.pos)
     }
 
-    fn channels(&self) -> u16 {
+    pub fn channels(&self) -> u16 {
         self.channels
     }
 
-    fn sample_rate(&self) -> u32 {
+    pub fn sample_rate(&self) -> u32 {
         self.rate
     }
 
-    fn total_duration(&self) -> Option<Duration> {
-        self.total
-    }
-
-    fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
-        let err = |e: String| rodio::source::SeekError::Other(Box::new(std::io::Error::other(e)));
+    pub fn seek_to(&mut self, pos: Duration) -> Result<(), String> {
         self.seek += 1;
         let (done, result) = bounded(1);
         self.ctrl
@@ -287,11 +284,10 @@ impl rodio::Source for Buffered {
                 seek: self.seek,
                 done,
             })
-            .map_err(|_| err("decoder stopped".into()))?;
+            .map_err(|_| "decoder stopped".to_string())?;
         result
             .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| err("seek timed out".into()))?
-            .map_err(err)?;
+            .map_err(|_| "seek timed out".to_string())??;
         self.ended = false;
         self.take_next(true);
         Ok(())
@@ -322,13 +318,12 @@ mod tests {
         let Ok(path) = std::env::var("TET_TEST_AUDIO") else {
             return;
         };
-        use rodio::Source;
         let path = std::path::Path::new(&path);
         let mut b = Buffered::without_gaps(TrackSource::open(path, 0.0).unwrap());
-        let total = b.total_duration().unwrap();
+        let total = b.total().unwrap();
         // Play to the end, then seek back to the middle and finish again.
         let first = b.by_ref().count();
-        b.try_seek(total / 2).unwrap();
+        b.seek_to(total / 2).unwrap();
         let second = b.by_ref().count();
         assert!(second > 0 && second < first, "{second} vs {first}");
     }
@@ -340,7 +335,6 @@ mod tests {
         let Ok(path) = std::env::var("TET_TEST_AUDIO") else {
             return;
         };
-        use rodio::Source;
         let mut b = Buffered::new(
             TrackSource::open(std::path::Path::new(&path), 0.0).unwrap(),
             0.0,

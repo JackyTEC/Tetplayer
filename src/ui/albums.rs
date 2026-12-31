@@ -1,6 +1,6 @@
 //! Albums grid, album page, artists list and artist page.
 
-use eframe::egui::{self, vec2, CornerRadius, Sense, Ui};
+use egui::{self, vec2, CornerRadius, Sense, Ui};
 
 use super::icons::{self, Icon};
 use super::songs::{self, Columns};
@@ -181,6 +181,32 @@ pub fn album_grid(
         });
 }
 
+pub(crate) fn sort_label(by: AlbumSort) -> String {
+    match by {
+        AlbumSort::Title => t("sort.title"),
+        AlbumSort::Artist => t("sort.artist"),
+        AlbumSort::Added => t("sort.added"),
+        AlbumSort::Year => t("sort.year"),
+    }
+}
+
+/// Every album's key, in the chosen order.
+pub(crate) fn sorted_keys(core: &Core, by: AlbumSort) -> Vec<String> {
+    let mut albums: Vec<&Album> = core.lib.albums.iter().collect();
+    match by {
+        AlbumSort::Title => {}
+        AlbumSort::Artist => albums.sort_by(|a, b| {
+            a.artist
+                .to_lowercase()
+                .cmp(&b.artist.to_lowercase())
+                .then(a.year.cmp(&b.year))
+        }),
+        AlbumSort::Added => albums.sort_by_key(|a| std::cmp::Reverse(a.added_at)),
+        AlbumSort::Year => albums.sort_by_key(|a| std::cmp::Reverse(a.year)),
+    }
+    albums.iter().map(|a| a.key.clone()).collect()
+}
+
 pub fn grid_page(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
     if core.lib.tracks.is_empty() {
         super::empty_state(
@@ -198,12 +224,7 @@ pub fn grid_page(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>)
             ui.label(muted(ui, tn("count.albums", core.lib.albums.len() as u64)));
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let label = match st.album_sort {
-                AlbumSort::Title => t("sort.title"),
-                AlbumSort::Artist => t("sort.artist"),
-                AlbumSort::Added => t("sort.added"),
-                AlbumSort::Year => t("sort.year"),
-            };
+            let label = sort_label(st.album_sort);
             egui::ComboBox::from_id_salt("album-sort")
                 .selected_text(label)
                 .width(150.0)
@@ -218,19 +239,7 @@ pub fn grid_page(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>)
     });
     ui.add_space(14.0);
 
-    let mut albums: Vec<&Album> = core.lib.albums.iter().collect();
-    match st.album_sort {
-        AlbumSort::Title => {}
-        AlbumSort::Artist => albums.sort_by(|a, b| {
-            a.artist
-                .to_lowercase()
-                .cmp(&b.artist.to_lowercase())
-                .then(a.year.cmp(&b.year))
-        }),
-        AlbumSort::Added => albums.sort_by_key(|a| std::cmp::Reverse(a.added_at)),
-        AlbumSort::Year => albums.sort_by_key(|a| std::cmp::Reverse(a.year)),
-    }
-    let keys: Vec<String> = albums.iter().map(|a| a.key.clone()).collect();
+    let keys = sorted_keys(core, st.album_sort);
 
     if !core.lib.loose.is_empty() {
         let link = ui.add(
@@ -271,6 +280,15 @@ pub fn album_page(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>
         .show(ui, |ui| {
             album_body(ui, core, st, out, &album);
         });
+}
+
+/// True if the album has more than one disc.
+pub(crate) fn has_discs(core: &Core, album: &Album) -> bool {
+    album
+        .tracks
+        .iter()
+        .filter_map(|id| core.lib.get(*id))
+        .any(|t| t.disc_no.unwrap_or(1) > 1)
 }
 
 fn album_body(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>, album: &Album) {
@@ -349,11 +367,7 @@ fn album_body(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>, al
         tn("count.songs", album.tracks.len() as u64),
         fmt_total(album.duration_ms)
     );
-    let multi_disc = album
-        .tracks
-        .iter()
-        .filter_map(|id| core.lib.get(*id))
-        .any(|t| t.disc_no.unwrap_or(1) > 1);
+    let multi_disc = has_discs(core, &album);
     songs::table(
         ui,
         core,
@@ -456,6 +470,18 @@ pub fn artists_page(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cm
         });
 }
 
+pub(crate) fn songs_without_album(core: &Core, ids: &[i64]) -> Vec<i64> {
+    ids.iter()
+        .copied()
+        .filter(|id| {
+            core.lib
+                .get(*id)
+                .map(|t| t.album.trim().is_empty())
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
 pub fn artist_page(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>, name: &str) {
     back_button(ui, out);
     let Some(artist) = core.lib.artist(name).cloned() else {
@@ -489,17 +515,7 @@ pub fn artist_page(ui: &mut Ui, core: &Core, st: &mut UiState, out: &mut Vec<Cmd
     });
     ui.add_space(20.0);
 
-    let loose: Vec<i64> = artist
-        .tracks
-        .iter()
-        .copied()
-        .filter(|id| {
-            core.lib
-                .get(*id)
-                .map(|t| t.album.trim().is_empty())
-                .unwrap_or(false)
-        })
-        .collect();
+    let loose = songs_without_album(core, &artist.tracks);
     if !artist.albums.is_empty() {
         ui.label(strong(t("artist.albums")).size(palette(ui).heading_size));
         ui.add_space(10.0);

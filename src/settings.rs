@@ -84,7 +84,12 @@ impl Default for Settings {
         Self {
             language: "en".into(),
             theme: "dark".into(),
-            volume: 0.8,
+            // On a phone the volume keys do the work, so start at full.
+            volume: if cfg!(target_os = "android") {
+                1.0
+            } else {
+                0.8
+            },
             muted: false,
             shuffle: false,
             repeat: Repeat::Off,
@@ -126,8 +131,7 @@ impl Settings {
 
     pub fn download_folder(&self) -> PathBuf {
         self.download_folder.clone().unwrap_or_else(|| {
-            directories::UserDirs::new()
-                .and_then(|u| u.audio_dir().map(|p| p.to_path_buf()))
+            crate::platform::music_dir()
                 .unwrap_or_else(|| crate::paths::data_dir().join("downloads"))
                 .join("Tetplayer")
         })

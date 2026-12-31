@@ -1,6 +1,6 @@
 //! Modal dialogs: edit details, name a playlist or album, confirm.
 
-use eframe::egui::{self, vec2, RichText};
+use egui::{self, vec2, RichText};
 
 use super::{muted, Cmd, Dialog, UiState};
 use crate::app::Core;
@@ -42,6 +42,31 @@ impl EditDialog {
             ids,
             fields,
             write_file: core.settings.save_to_files,
+        }
+    }
+
+    pub(crate) fn heading(&self) -> String {
+        if self.ids.len() == 1 {
+            t("edit.title")
+        } else {
+            tn("edit.title_many", self.ids.len() as u64)
+        }
+    }
+
+    /// Saves the fields that were changed.
+    pub(crate) fn save(&self) -> Cmd {
+        Cmd::SaveEdit {
+            ids: self.ids.clone(),
+            changes: self
+                .fields
+                .iter()
+                .filter(|(_, orig, text)| match orig {
+                    Some(o) => o != text,
+                    None => !text.trim().is_empty(),
+                })
+                .map(|(f, _, text)| (f.clone(), text.clone()))
+                .collect(),
+            write_file: self.write_file,
         }
     }
 }
@@ -98,6 +123,50 @@ impl NameDialog {
             focus: true,
         }
     }
+
+    /// Heading, label of the text box, and the main button.
+    pub(crate) fn texts(&self) -> (String, String, String) {
+        match &self.kind {
+            NameKind::NewPlaylist(_) => (
+                t("playlist.new_title"),
+                t("playlist.name"),
+                t("common.create"),
+            ),
+            NameKind::RenamePlaylist(_) => {
+                (t("playlist.rename"), t("playlist.name"), t("common.save"))
+            }
+            NameKind::NewAlbum(_) => (t("album.new_title"), t("field.album"), t("common.create")),
+            NameKind::PluginAsk { title, label, .. } => {
+                (title.clone(), label.clone(), t("common.ok"))
+            }
+        }
+    }
+
+    /// What pressing the main button does.
+    pub(crate) fn submit(&self) -> Cmd {
+        let name = self.text.trim().to_string();
+        match &self.kind {
+            NameKind::NewPlaylist(tracks) => Cmd::NewPlaylist {
+                name,
+                tracks: tracks.clone(),
+            },
+            NameKind::RenamePlaylist(id) => Cmd::RenamePlaylist(*id, name),
+            NameKind::NewAlbum(ids) => Cmd::SetAlbum {
+                ids: ids.clone(),
+                album: name,
+                artist: self.text2.trim().to_string(),
+            },
+            NameKind::PluginAsk { id, .. } => Cmd::PluginAnswer(*id, name),
+        }
+    }
+}
+
+/// The first song's artist, suggested as the new album's artist.
+pub(crate) fn first_artist(core: &Core, ids: &[i64]) -> String {
+    ids.first()
+        .and_then(|i| core.lib.get(*i))
+        .map(|t| t.artist.clone())
+        .unwrap_or_default()
 }
 
 fn window(title: &str) -> egui::Window<'static> {
@@ -136,11 +205,7 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
 
     match dialog {
         Dialog::Edit(mut d) => {
-            let heading = if d.ids.len() == 1 {
-                t("edit.title")
-            } else {
-                tn("edit.title_many", d.ids.len() as u64)
-            };
+            let heading = d.heading();
             window(&heading)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
@@ -181,20 +246,7 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                             .clicked()
                             || (enter && !ui.ctx().wants_keyboard_input())
                         {
-                            let changes: Vec<(String, String)> = d
-                                .fields
-                                .iter()
-                                .filter(|(_, orig, text)| match orig {
-                                    Some(o) => o != text,
-                                    None => !text.trim().is_empty(),
-                                })
-                                .map(|(f, _, text)| (f.clone(), text.clone()))
-                                .collect();
-                            out.push(Cmd::SaveEdit {
-                                ids: d.ids.clone(),
-                                changes,
-                                write_file: d.write_file,
-                            });
+                            out.push(d.save());
                             keep = false;
                         }
                         if ui.button(t("common.cancel")).clicked() {
@@ -207,22 +259,7 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
             }
         }
         Dialog::Name(mut d) => {
-            let (heading, label, ok) = match &d.kind {
-                NameKind::NewPlaylist(_) => (
-                    t("playlist.new_title"),
-                    t("playlist.name"),
-                    t("common.create"),
-                ),
-                NameKind::RenamePlaylist(_) => {
-                    (t("playlist.rename"), t("playlist.name"), t("common.save"))
-                }
-                NameKind::NewAlbum(_) => {
-                    (t("album.new_title"), t("field.album"), t("common.create"))
-                }
-                NameKind::PluginAsk { title, label, .. } => {
-                    (title.clone(), label.clone(), t("common.ok"))
-                }
-            };
+            let (heading, label, ok) = d.texts();
             window(&heading)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
@@ -242,13 +279,7 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                         ui.add_space(6.0);
                         ui.label(t("field.album_artist"));
                         if d.text2.is_empty() {
-                            if let Some(a) = ids
-                                .first()
-                                .and_then(|i| core.lib.get(*i))
-                                .map(|t| t.artist.clone())
-                            {
-                                d.text2 = a;
-                            }
+                            d.text2 = first_artist(core, ids);
                         }
                         ui.add(
                             egui::TextEdit::singleline(&mut d.text2)
@@ -269,24 +300,7 @@ pub fn show(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                                 .fill(pal.accent),
                         );
                         if valid && (ok_btn.clicked() || enter) {
-                            let name = d.text.trim().to_string();
-                            match &d.kind {
-                                NameKind::NewPlaylist(tracks) => out.push(Cmd::NewPlaylist {
-                                    name,
-                                    tracks: tracks.clone(),
-                                }),
-                                NameKind::RenamePlaylist(id) => {
-                                    out.push(Cmd::RenamePlaylist(*id, name))
-                                }
-                                NameKind::NewAlbum(ids) => out.push(Cmd::SetAlbum {
-                                    ids: ids.clone(),
-                                    album: name,
-                                    artist: d.text2.trim().to_string(),
-                                }),
-                                NameKind::PluginAsk { id, .. } => {
-                                    out.push(Cmd::PluginAnswer(*id, name))
-                                }
-                            }
+                            out.push(d.submit());
                             keep = false;
                         }
                         if ui.button(t("common.cancel")).clicked() {

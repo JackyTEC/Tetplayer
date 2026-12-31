@@ -1,7 +1,7 @@
 //! Icons drawn with vector shapes, so they stay sharp at any scale and need
 //! no icon font or emoji.
 
-use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, Response, Sense, Shape, Stroke, Ui};
+use egui::{self, pos2, vec2, Color32, Pos2, Rect, Response, Sense, Shape, Stroke, Ui};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -30,6 +30,13 @@ pub enum Icon {
     Back,
     Speaker,
     Close,
+    Down,
+    Forward,
+    Folder,
+    Check,
+    Download,
+    Up,
+    Sort,
 }
 
 fn p(r: Rect, x: f32, y: f32) -> Pos2 {
@@ -265,6 +272,65 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
                 painter.line_segment([p(r, 0.14, y), p(r, 0.86, y)], stroke);
                 painter.circle_filled(p(r, k, y), w * 0.09, color);
             }
+        }
+        Icon::Forward => {
+            painter.add(Shape::line(
+                vec![p(r, 0.38, 0.2), p(r, 0.68, 0.5), p(r, 0.38, 0.8)],
+                stroke,
+            ));
+        }
+        Icon::Down => {
+            painter.add(Shape::line(
+                vec![p(r, 0.2, 0.36), p(r, 0.5, 0.66), p(r, 0.8, 0.36)],
+                stroke,
+            ));
+        }
+        Icon::Up => {
+            painter.add(Shape::line(
+                vec![p(r, 0.2, 0.64), p(r, 0.5, 0.34), p(r, 0.8, 0.64)],
+                stroke,
+            ));
+        }
+        Icon::Sort => {
+            for (y, x1) in [(0.26, 0.88), (0.5, 0.66), (0.74, 0.44)] {
+                painter.line_segment([p(r, 0.14, y), p(r, x1, y)], stroke);
+            }
+        }
+        Icon::Check => {
+            painter.add(Shape::line(
+                vec![p(r, 0.18, 0.52), p(r, 0.42, 0.76), p(r, 0.84, 0.26)],
+                stroke,
+            ));
+        }
+        Icon::Folder => {
+            painter.add(Shape::closed_line(
+                vec![
+                    p(r, 0.12, 0.22),
+                    p(r, 0.42, 0.22),
+                    p(r, 0.52, 0.34),
+                    p(r, 0.88, 0.34),
+                    p(r, 0.88, 0.8),
+                    p(r, 0.12, 0.8),
+                ],
+                stroke,
+            ));
+        }
+        Icon::Download => {
+            // An arrow pointing down into a tray.
+            painter.line_segment([p(r, 0.5, 0.14), p(r, 0.5, 0.6)], stroke);
+            painter.add(Shape::line(
+                vec![p(r, 0.3, 0.42), p(r, 0.5, 0.62), p(r, 0.7, 0.42)],
+                stroke,
+            ));
+            painter.add(Shape::line(
+                vec![
+                    p(r, 0.16, 0.66),
+                    p(r, 0.16, 0.86),
+                    p(r, 0.84, 0.86),
+                    p(r, 0.84, 0.66),
+                ],
+                stroke,
+            ));
         }
         Icon::Back => {
             painter.add(Shape::line(

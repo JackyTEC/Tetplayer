@@ -16,6 +16,7 @@
 //! language shows English text instead of the raw key.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{OnceLock, RwLock};
 
 const EMBEDDED_EN: &str = include_str!("../locales/en.toml");
@@ -132,14 +133,26 @@ pub fn available() -> Vec<(String, String)> {
     found
 }
 
+/// Set when the phone layout is used.
+static PHONE: AtomicBool = AtomicBool::new(false);
+
+/// Prefers `[phone.*]` text, for wording that differs on a touch screen: a
+/// key `playlist.empty` is first looked up as `phone.playlist.empty`.
+pub fn use_phone_text(on: bool) {
+    PHONE.store(on, Ordering::Relaxed);
+}
+
 fn lookup(key: &str) -> Option<String> {
     let state = STATE.get()?.read().ok()?;
-    state
-        .active
-        .strings
-        .get(key)
-        .or_else(|| state.fallback.strings.get(key))
-        .cloned()
+    let find = |l: &Locale| {
+        let phone = PHONE.load(Ordering::Relaxed);
+        phone
+            .then(|| l.strings.get(&format!("phone.{key}")))
+            .flatten()
+            .or_else(|| l.strings.get(key))
+            .cloned()
+    };
+    find(&state.active).or_else(|| find(&state.fallback))
 }
 
 /// Text for `key`. Shows the key itself if it is missing everywhere, so gaps

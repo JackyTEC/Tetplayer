@@ -11,6 +11,10 @@
 //! answers most downloads with HTTP 403. Release builds ship Deno in a
 //! `tools` folder next to the program; otherwise Tetplayer can download it.
 //!
+//! On Android no program can be run from a download, so the app brings
+//! ffmpeg, QuickJS (for the JavaScript) and Python along. yt-dlp itself is
+//! still downloaded, as the Python program it is, so it can update itself.
+//!
 //! Tags and cover art are written by Tetplayer itself (see
 //! `metadata/tags.rs`), so they end up in the file even without ffmpeg.
 
@@ -32,7 +36,7 @@ pub struct Tools {
 /// A JavaScript runtime yt-dlp can use to solve YouTube's challenges.
 #[derive(Clone, Debug)]
 pub struct JsRuntime {
-    /// The name yt-dlp knows it by: "deno" or "node".
+    /// The name yt-dlp knows it by: "deno", "node" or "quickjs".
     pub kind: &'static str,
     pub path: PathBuf,
 }
@@ -61,9 +65,15 @@ fn on_path(name: &str) -> Option<PathBuf> {
 }
 
 /// The `tools` folder that ships next to the program in release builds.
+#[cfg(not(target_os = "android"))]
 fn bundled_dir() -> Option<PathBuf> {
     let dir = std::env::current_exe().ok()?.parent()?.join("tools");
     dir.is_dir().then_some(dir)
+}
+
+#[cfg(target_os = "android")]
+fn bundled_dir() -> Option<PathBuf> {
+    Some(crate::android::bin_dir())
 }
 
 /// A tool shipped with Tetplayer or downloaded into its tools folder.
@@ -138,6 +148,12 @@ pub fn find(custom: &str) -> Tools {
             on_path("node")
                 .filter(|p| node_is_new_enough(p))
                 .map(|path| JsRuntime { kind: "node", path })
+        })
+        .or_else(|| {
+            own_copy("qjs").map(|path| JsRuntime {
+                kind: "quickjs",
+                path,
+            })
         });
     Tools { ytdlp, ffmpeg, js }
 }
@@ -163,10 +179,10 @@ fn node_is_new_enough(node: &Path) -> bool {
 
 impl JsRuntime {
     pub fn name(&self) -> &'static str {
-        if self.kind == "deno" {
-            "Deno"
-        } else {
-            "Node.js"
+        match self.kind {
+            "deno" => "Deno",
+            "quickjs" => "QuickJS",
+            _ => "Node.js",
         }
     }
 }
@@ -211,7 +227,15 @@ pub fn is_forbidden(error: &str) -> bool {
 
 /// A command that does not flash a console window on Windows and talks UTF-8.
 fn command(program: &Path) -> Command {
+    #[cfg(not(target_os = "android"))]
     let mut c = Command::new(program);
+    // There yt-dlp is not a program of its own but something for Python.
+    #[cfg(target_os = "android")]
+    let mut c = {
+        let mut c = crate::android::python();
+        c.arg(program);
+        c
+    };
     c.env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
     #[cfg(windows)]
     {
@@ -826,6 +850,9 @@ pub fn install_deno() -> Result<String, String> {
 fn release_asset() -> Option<&'static str> {
     if cfg!(windows) {
         Some("yt-dlp.exe")
+    } else if cfg!(target_os = "android") {
+        // The Python program itself, for the Python the app brings along.
+        Some("yt-dlp")
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         Some("yt-dlp_linux")
     } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {

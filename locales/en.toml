@@ -508,6 +508,105 @@ font_default = "System default"
 tool_ready = "{name} is ready"
 tool_failed = "Setup failed: {error}"
 
+# The phone version (Android). Text above is used there too, unless the same
+# key is set here with "phone." in front: [phone.playlist] empty is shown in
+# place of [playlist] empty. That is for text that talks about a mouse, a
+# window or a computer.
+[phone.playlist]
+empty = "This playlist is empty. Hold a song, or tap the dots next to it, and choose Add to playlist."
+
+[phone.import]
+drop_hint = "You can also share or open music with Tetplayer from other apps."
+
+[phone.empty]
+library_body = "Import a folder or some files to start your library. Nothing is moved or copied; Tetplayer reads the files where they are."
+library_body_copy = "Import a folder or some files to start your library. Tetplayer copies them into its own folder, in a folder per album, and leaves the originals where they are."
+library_body_move = "Import a folder or some files to start your library. Tetplayer moves them into its own folder, in a folder per album."
+liked = "Songs you like show up here. Tap the heart in the player, or choose Like from a song's menu."
+
+[phone.confirm]
+remove = { one = "Remove this song from your library? The file stays on your phone.", other = "Remove {count} songs from your library? The files stay on your phone." }
+
+[phone.queue]
+double_click = "Tap a song to play from there."
+
+[phone.info]
+added_created = "When the file was created on this phone. Kept in the file as DATE_ADDED the next time Tetplayer saves details into it."
+lookup = "Look up online"
+show_file = "Show file"
+
+[phone.download]
+intro = "Paste a link and tap Get details. You can also share a video to Tetplayer from the YouTube app or a browser."
+choose = "What is switched on goes into the file. The small text says where a value came from."
+hide_hint = "You can leave this page or the app; the download carries on."
+need_ytdlp_body = "yt-dlp is a free program that downloads from YouTube and many other sites. Tetplayer can download the official version from github.com/yt-dlp and keep it in its data folder, or you can point to a copy you already have."
+setting_up_hint = "This happens once. Tetplayer is downloading yt-dlp, the program it uses to download songs."
+no_js = "YouTube downloads need the JavaScript runtime that comes with Tetplayer, and it could not be started."
+forbidden_no_js = "The JavaScript runtime that signs YouTube's download links could not be started. Reinstalling Tetplayer should bring it back."
+failed_hint = "If the link works in a browser, updating yt-dlp usually fixes this."
+no_ffmpeg = "Opus and MP3 need ffmpeg, which could not be started."
+other_picture = "Other picture…"
+paste = "Paste"
+
+[phone.settings]
+locale_hint = "You can add languages, themes and plugins of your own in {folder}, in the folders locales, themes and plugins. They are plain text files."
+online_hint = "Sends the song title, artist and album to MusicBrainz, and video links to YouTube. Nothing else leaves your phone."
+files_untouched = "Files outside the Tetplayer folder are never moved or renamed unless you choose to copy or move them on import, and are only changed if you save edits to them. The library, settings and cover cache live here:"
+open_data = "Open Tetplayer's folder"
+js_missing = "Not found. YouTube downloads need it. Reinstalling Tetplayer should bring it back."
+ffmpeg_missing = "Not found. Without it, downloads are saved as M4A. Reinstalling Tetplayer should bring it back."
+proxy_hint = "Used for downloads and online lookups. Leave empty to connect directly. http:// and socks5:// both work."
+media_keys = "Media controls"
+media_on = "Connected. The notification, the lock screen, headset buttons, Bluetooth and Android's media panel control Tetplayer, and music keeps playing with the screen off."
+no_plugins = "No plugins installed."
+own_ytdlp = "Use Tetplayer's own yt-dlp"
+restart = "Restart now"
+plugin_folder = "Put plugins of your own in {folder}."
+
+[phone.text]
+select_all = "Select all"
+cut = "Cut"
+copy = "Copy"
+paste = "Paste"
+
+[phone.player]
+open = "Open the player"
+position = "Position in the song"
+
+[phone.hub]
+new_albums = "New albums"
+
+[phone.count]
+plays = { one = "1 play", other = "{count} plays" }
+selected = { one = "1 selected", other = "{count} selected" }
+
+[phone.sort]
+up = "A to Z, lowest first"
+down = "Z to A, highest first"
+
+[phone.search]
+hint = "Search your songs, albums and artists."
+clear = "Clear"
+
+[phone.album]
+artist = "Go to artist"
+
+[phone.access]
+title = "Allow access to your music"
+body = "Tetplayer plays the music files on your phone and saves changes into them where they are. Android asks you to allow this once, under “All files access”."
+allow = "Allow access"
+
+[phone.browse]
+music = "Music"
+downloads = "Downloads"
+storage = "Phone storage"
+card = "SD card"
+empty = "Nothing here."
+use_import = "Import this folder"
+use_save = "Save in this folder"
+new_folder = "Make a Tetplayer folder here"
+import = { one = "Import 1 file", other = "Import {count} files" }
+
 # Text for the KHInsider albums plugin (plugins/khinsider).
 [plugin.khinsider]
 command = "Download a KHInsider album"

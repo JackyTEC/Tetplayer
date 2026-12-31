@@ -1,4 +1,4 @@
-use eframe::egui::{self, RichText, Ui};
+use egui::{self, RichText, Ui};
 
 use super::{muted, palette, secondary_button, strong, title, Cmd, Dialog, UiState};
 use crate::app::Core;

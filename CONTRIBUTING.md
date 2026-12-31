@@ -31,7 +31,10 @@ cargo clippy --release
 cargo test
 ```
 
-and try the change in the app on at least one of Windows or Linux.
+and try the change in the app on at least one of Windows or Linux. If it
+changes what people see, check the phone layout too: `cargo run --release --
+--phone`. Building for Android is explained in
+[docs/ANDROID.md](docs/ANDROID.md).
 
 ## Design notes
 

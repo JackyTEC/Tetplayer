@@ -1,0 +1,19 @@
+pluginManagement {
+    repositories {
+        google()
+        // Google's copy of Maven Central, which turns busy build servers away.
+        maven { url = 'https://maven-central.storage-download.googleapis.com/maven2' }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        google()
+        // Google's copy of Maven Central, which turns busy build servers away.
+        maven { url = 'https://maven-central.storage-download.googleapis.com/maven2' }
+        mavenCentral()
+    }
+}
+rootProject.name = 'Tetplayer'
+include ':app'

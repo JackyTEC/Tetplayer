@@ -6,7 +6,6 @@
 //! are loaded on a background thread at the size they are drawn at and
 //! dropped when they have not been drawn for a while.
 
-use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 

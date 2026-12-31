@@ -2,7 +2,7 @@
 //! Word and Outlook offer. They are plain lines and dots in the highlight
 //! colour, evenly across the whole top bar.
 
-use eframe::egui::{self, pos2, Color32, Painter, Pos2, Rect, Shape, Stroke};
+use egui::{self, pos2, Color32, Painter, Pos2, Rect, Shape, Stroke};
 
 /// The stored names, in the order Settings lists them. "" means none.
 pub const PATTERNS: [&str; 5] = ["circuit", "waves", "triangles", "dots", "rain"];

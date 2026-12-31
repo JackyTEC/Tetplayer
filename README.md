@@ -1,7 +1,7 @@
 # Tetplayer
 
-A free music player for the music files you already have, for Windows and
-Linux. It works like the library part of Apple Music: import files or
+A free music player for the music files you already have, for Windows, Linux
+and Android. It works like the library part of Apple Music: import files or
 folders, browse by album, artist or song, make playlists, and see detailed
 stats for every file.
 
@@ -29,6 +29,9 @@ and fonts small in memory.
 - **Playback**: MP3, FLAC, AAC/M4A, ALAC, Vorbis, Opus, WAV and AIFF;
   shuffle, repeat, ReplayGain, media keys and the Windows media overlay (MPRIS
   on Linux).
+- **On Android**: everything above in an interface made for phones, with
+  controls in the notification, on the lock screen and on headsets. Music goes
+  on with the screen off.
 - **Make it yours**: light and dark themes, any highlight colour, top bar
   patterns, a choice of fonts, all text in editable locale files, and Lua
   plugins.
@@ -37,8 +40,8 @@ and fonts small in memory.
 
 ## Getting it
 
-There are no releases yet. Every push builds Windows and Linux packages with
-GitHub Actions; download them from a run's *Artifacts*. To build it yourself
+There are no releases yet. Every push builds Windows, Linux and Android packages
+with GitHub Actions; download them from a run's *Artifacts*. To build it yourself
 you need [Rust](https://rustup.rs) 1.89 or newer:
 
 ```sh
@@ -47,7 +50,8 @@ cargo build --release
 
 Windows also needs Microsoft's C++ build tools, and Linux the ALSA headers.
 The [wiki](https://github.com/JackyTEC/Tetplayer/wiki/Building-from-source)
-has the exact commands.
+has the exact commands. For Android, see
+[docs/ANDROID.md](docs/ANDROID.md).
 
 ## Documentation
 
@@ -63,6 +67,7 @@ Tetplayer is MIT licensed. See [LICENSE](LICENSE). It is built on
 open-source libraries with permissive licences plus
 [Symphonia](https://github.com/pdeljanov/Symphonia) under MPL-2.0; see
 [THIRD-PARTY.md](THIRD-PARTY.md). yt-dlp, Deno and ffmpeg are separate
-programs that Tetplayer runs; they are not part of it.
+programs that Tetplayer runs; they are not part of it. The Android package
+brings ffmpeg, Python and QuickJS along.
 
 Only download things you have the right to keep.

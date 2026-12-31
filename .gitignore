@@ -4,3 +4,13 @@
 *.sqlite-shm
 .DS_Store
 Thumbs.db
+
+# Android build output
+/android/.gradle
+/android/.kotlin
+/android/build
+/android/local.properties
+/android/.tools
+/android/app/build
+/android/app/tools
+/android/app/rust

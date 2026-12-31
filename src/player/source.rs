@@ -1,8 +1,8 @@
 //! Turns a file into a stream of interleaved `f32` samples.
 //!
 //! Symphonia handles demuxing for every container and decoding for most
-//! codecs. Opus is decoded with the pure-Rust `opus-decoder` crate because
-//! symphonia 0.5 has no Opus decoder, and YouTube downloads are usually Opus.
+//! codecs. Opus is decoded by `opus.rs`, because symphonia 0.5 cannot, and
+//! YouTube downloads are usually Opus.
 
 use std::fs::File;
 use std::path::Path;
@@ -19,10 +19,12 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::core::units::Time;
 
+use super::opus;
+
 enum Decoder {
     Symphonia(Box<dyn SymDecoder>),
     Opus {
-        dec: Box<opus_decoder::OpusDecoder>,
+        dec: opus::Decoder,
         pre_skip: usize,
         out: Vec<f32>,
     },
@@ -96,16 +98,15 @@ impl TrackSource {
             } else {
                 0
             };
-            let dec = opus_decoder::OpusDecoder::new(48_000, channels)
-                .map_err(|e| OpenError(format!("{e:?}")))?;
+            let dec = opus::Decoder::new(channels).map_err(OpenError)?;
             (
                 Decoder::Opus {
-                    dec: Box::new(dec),
+                    dec,
                     pre_skip,
-                    out: vec![0.0; 5760 * channels],
+                    out: vec![0.0; opus::MAX_FRAMES * channels],
                 },
                 channels as u16,
-                48_000,
+                opus::RATE,
                 pre_skip * channels,
             )
         } else {
@@ -143,6 +144,13 @@ impl TrackSource {
         // length are known before rodio asks for them.
         src.refill();
         Ok(src)
+    }
+
+    /// Samples left in the decoded packet. Always a whole number of frames;
+    /// zero only at the very end.
+    #[cfg(all(test, not(target_os = "android")))]
+    pub fn samples_left(&self) -> usize {
+        self.buf.len().saturating_sub(self.pos)
     }
 
     pub fn channels(&self) -> u16 {
@@ -205,18 +213,16 @@ impl TrackSource {
                     }
                     Err(_) => return false,
                 },
-                Decoder::Opus { dec, out, .. } => {
-                    match dec.decode_float(&packet.data, out, false) {
-                        Ok(n) => {
-                            let len = n * self.channels as usize;
-                            self.buf.extend_from_slice(&out[..len.min(out.len())]);
-                        }
-                        Err(e) => {
-                            log::debug!("opus decode error (skipping packet): {e:?}");
-                            continue;
-                        }
+                Decoder::Opus { dec, out, .. } => match dec.decode(&packet.data, out) {
+                    Ok(n) => {
+                        let len = n * self.channels as usize;
+                        self.buf.extend_from_slice(&out[..len.min(out.len())]);
                     }
-                }
+                    Err(e) => {
+                        log::debug!("opus decode error (skipping packet): {e}");
+                        continue;
+                    }
+                },
             }
             if self.skip > 0 {
                 let drop = self.skip.min(self.buf.len());
@@ -296,31 +302,6 @@ impl Iterator for TrackSource {
     #[inline]
     fn next(&mut self) -> Option<f32> {
         self.next_raw().map(|s| s * self.gain)
-    }
-}
-
-impl rodio::Source for TrackSource {
-    fn current_frame_len(&self) -> Option<usize> {
-        // rodio re-reads channels and sample rate after this many samples.
-        // Always a whole number of frames; zero only at the very end.
-        Some(self.buf.len().saturating_sub(self.pos))
-    }
-
-    fn channels(&self) -> u16 {
-        self.channels
-    }
-
-    fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    fn total_duration(&self) -> Option<Duration> {
-        self.total
-    }
-
-    fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
-        self.seek(pos)
-            .map_err(|e| rodio::source::SeekError::Other(Box::new(std::io::Error::other(e))))
     }
 }
 
@@ -420,24 +401,5 @@ pub fn codec_display(short: &str) -> (String, bool) {
         _ if s.starts_with("adpcm") => ("ADPCM".into(), false),
         "" => (String::new(), false),
         _ => (short.to_uppercase(), false),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn resampled_length() {
-        let Ok(path) = std::env::var("TET_TEST_AUDIO") else {
-            return;
-        };
-        let src = super::TrackSource::open(std::path::Path::new(&path), 0.0).unwrap();
-        let (ch, sr) = (src.channels(), src.sample_rate());
-        let total = src.total();
-        let n = rodio::source::UniformSourceIterator::<_, f32>::new(src, 2, 48_000).count();
-        eprintln!(
-            "{path}: {ch} ch {sr} Hz, total {total:?}, resampled frames {} = {:.2}s",
-            n / 2,
-            n as f64 / 2.0 / 48_000.0
-        );
     }
 }

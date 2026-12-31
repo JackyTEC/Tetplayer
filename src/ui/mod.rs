@@ -14,7 +14,7 @@ pub mod settings_view;
 pub mod sidebar;
 pub mod songs;
 
-use eframe::egui::{self, vec2, Align, Color32, CornerRadius, Id, Layout, RichText, Sense, Ui};
+use egui::{self, vec2, Align, Color32, CornerRadius, Id, Layout, RichText, Sense, Ui};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -43,6 +43,8 @@ pub enum View {
     Info(i64),
     Search,
     Settings,
+    /// A page only the phone layout has.
+    Phone(crate::mobile::Page),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -145,6 +147,11 @@ pub enum Cmd {
     OpenDataFolder,
     /// Move songs in the download folder into one folder per album.
     SortIntoAlbumFolders,
+    /// Files or a folder chosen in the phone layout's own file browser.
+    /// `kind` is the same as for `platform::pick`.
+    Picked(&'static str, Vec<std::path::PathBuf>),
+    /// Start again, so changes to plugins take effect (Android).
+    Restart,
 }
 
 pub type SortedCache = (u64, View, (SortBy, bool), String, Vec<i64>);
@@ -179,6 +186,8 @@ pub struct UiState {
     pub seek_drag: Option<f32>,
     pub show_plugin_log: bool,
     pub album_sort: AlbumSort,
+    /// Set when the phone layout in `mobile/` is used.
+    pub phone: Option<Box<crate::mobile::PhoneState>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,9 +199,14 @@ pub enum AlbumSort {
 }
 
 impl UiState {
-    pub fn new(ctx: &egui::Context) -> Self {
+    pub fn new(ctx: &egui::Context, phone: bool) -> Self {
+        set_phone(ctx, phone);
         Self {
-            view: View::Albums,
+            view: if phone {
+                View::Phone(crate::mobile::Page::Library)
+            } else {
+                View::Albums
+            },
             history: Vec::new(),
             search: String::new(),
             focus_search: false,
@@ -208,6 +222,7 @@ impl UiState {
             seek_drag: None,
             show_plugin_log: false,
             album_sort: AlbumSort::Artist,
+            phone: phone.then(Default::default),
         }
     }
 
@@ -220,6 +235,16 @@ impl UiState {
 
 pub fn set_palette(ctx: &egui::Context, p: Palette) {
     ctx.data_mut(|d| d.insert_temp(Id::NULL.with("palette"), p));
+}
+
+fn set_phone(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(Id::NULL.with("phone"), on));
+}
+
+/// Whether the phone layout is used, for parts both layouts share.
+pub fn is_phone(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(Id::NULL.with("phone")))
+        .unwrap_or(false)
 }
 
 pub fn palette(ui: &Ui) -> Palette {
@@ -757,8 +782,12 @@ pub fn track_menu(
 
 /// Top-level layout.
 pub fn draw(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cmd>) {
-    let pal = palette_ctx(ctx);
     st.covers.begin_frame(ctx);
+    if st.phone.is_some() {
+        crate::mobile::draw(ctx, core, st, out);
+        return;
+    }
+    let pal = palette_ctx(ctx);
 
     egui::TopBottomPanel::top("header")
         .exact_height(76.0)
@@ -826,6 +855,7 @@ pub fn draw(ctx: &egui::Context, core: &Core, st: &mut UiState, out: &mut Vec<Cm
                 View::Queue => queue_view::show(ui, core, st, out),
                 View::Info(id) => info::show(ui, core, st, out, id),
                 View::Settings => settings_view::show(ui, core, st, out),
+                View::Phone(_) => {}
             }
         });
 
