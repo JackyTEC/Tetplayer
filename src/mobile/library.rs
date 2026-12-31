@@ -731,6 +731,7 @@ fn search_bar(ui: &mut Ui, cx: &mut Cx) {
                     vec2(w, 42.0),
                     egui::Layout::left_to_right(Align::Center),
                     |ui| {
+                        ui.set_min_width(w);
                         ui.spacing_mut().item_spacing.x = 0.0;
                         let (r, _) = ui.allocate_exact_size(vec2(40.0, 42.0), Sense::hover());
                         let r = Rect::from_center_size(r.center(), vec2(19.0, 19.0));
@@ -740,6 +741,7 @@ fn search_bar(ui: &mut Ui, cx: &mut Cx) {
                             .id(Id::new("search"))
                             .hint_text(crate::ui::placeholder(ui, t("sidebar.search")))
                             .frame(false)
+                            .vertical_align(Align::Center)
                             .desired_width(room);
                         let resp = ui.add_sized(vec2(room, 42.0), edit);
                         if !text.is_empty() {

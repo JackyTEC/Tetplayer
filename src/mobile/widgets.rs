@@ -144,26 +144,24 @@ pub fn bar(ui: &mut Ui, cx: &Cx, lead: Lead, add: impl FnOnce(&mut Ui, f32)) -> 
         crate::ui::pattern::paint(ui.painter(), rect, pattern, pal.accent, 0.22);
     }
     let inner = Rect::from_min_max(pos2(rect.left(), rect.top() + top), rect.max);
-    let mut went = false;
-    ui.scope_builder(
+    // Not a scope: that would move the page under the bar when it is empty.
+    let mut ui = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(inner.shrink2(vec2(4.0, 0.0)))
             .layout(egui::Layout::left_to_right(Align::Center)),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon, label) = match lead {
-                Lead::None => {
-                    add(ui, PAD - 4.0);
-                    return;
-                }
-                Lead::Back => (Icon::Back, t("nav.back")),
-                Lead::Close => (Icon::Close, t("common.close")),
-                Lead::Down => (Icon::Down, t("common.close")),
-            };
-            went = icon_button(ui, icon, false, &label).clicked();
-            add(ui, 4.0);
-        },
     );
+    ui.spacing_mut().item_spacing.x = 0.0;
+    let (icon, label) = match lead {
+        Lead::None => {
+            add(&mut ui, PAD - 4.0);
+            return false;
+        }
+        Lead::Back => (Icon::Back, t("nav.back")),
+        Lead::Close => (Icon::Close, t("common.close")),
+        Lead::Down => (Icon::Down, t("common.close")),
+    };
+    let went = icon_button(&mut ui, icon, false, &label).clicked();
+    add(&mut ui, 4.0);
     went
 }
 

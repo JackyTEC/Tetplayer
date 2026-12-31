@@ -135,7 +135,12 @@ fn body(ui: &mut Ui, cx: &mut Cx, f: &mut DownloadForm, keep: &mut bool) {
             } else {
                 format!("{:.0}%", progress * 100.0)
             };
-            ui.add(egui::ProgressBar::new(if *converting { 1.0 } else { *progress }).text(text));
+            ui.scope(|ui| {
+                // The bar's track is the page's colour otherwise.
+                ui.visuals_mut().extreme_bg_color = palette(ui).surface;
+                let done = if *converting { 1.0 } else { *progress };
+                ui.add(egui::ProgressBar::new(done).text(text).desired_height(36.0));
+            });
             widgets::hint(ui, &t("download.hide_hint"));
             ui.add_space(10.0);
             if widgets::button(ui, None, &t("download.cancel"), false) {
